@@ -109,7 +109,7 @@ def texture_blob(gim):
 
 def build(hd_path, ret_path):
     hd, rt = Character.load(hd_path), Character.load(ret_path)
-    if [b.name for b in hd.bones] != [b.name for b in rt.bones]:
+    if [b.name for b in hd.bones][:len(rt.bones)] != [b.name for b in rt.bones]:          # (more behind them: NT's finger joints and items)
         raise SystemExit('model_lod: the two models do not share a skeleton')
     blob = bytearray()
 
@@ -144,18 +144,24 @@ def build(hd_path, ret_path):
     A_hd_inv = np.linalg.inv(A_hd)
     bone_rows = []
     for b in range(len(rt.bones)):
-        chain, a = [], b
+        chain, a, own = [], b, None
         while a >= 0 and a not in have:
+            own = next((i for i in range(len(rt.bones), len(hd.bones)) if i in have and hd.bones[i].parent == a), None)
+            if own is not None:
+                break                         # its skin went to bones of the HD model's own that rest on it (the finger joints)
             chain.append(a)
             a = rt.bones[a].parent
-        if a < 0 or a not in O_hd or b not in O_rt:
+        src = a if own is None else own
+        if src < 0 or src not in O_hd or b not in O_rt:
             bone_rows.append((-1, np.eye(4)))
             continue
         L = np.eye(4)
         for c in chain:                       # W_b = L_b L_parent ... W_a (row vectors)
             L = L @ rt.bones[c].local_matrix().T
-        X = A_rt @ O_rt[b] @ L @ np.linalg.inv(O_hd[a]) @ A_hd_inv
-        bone_rows.append((a, X))
+        if own is not None:
+            L = L @ np.linalg.inv(hd.bones[own].local_matrix().T)
+        X = A_rt @ O_rt[b] @ L @ np.linalg.inv(O_hd[src]) @ A_hd_inv
+        bone_rows.append((src, X))
 
     # retail draws + textures
     tex_rows, tex_of = [], {}

@@ -62,7 +62,8 @@ and **Settings > Mods** marks both rows "(conflict)", with the files and which v
 (`<mods>/.conflicts.txt`, written at every start). Models made from the
 player's own Dissidia NT come before every other mod, loose files and ISO patches included. Where the other mod's model has other animations on
 the same skeleton (Bartz's Dissidia (2008) moves), the game puts those animations into the NT model (`runtime/model_anims.cpp`, written to
-`<mods>/.merged_models/`, made again when a file changes): both can be on. Test: `tests/run_model_anims_test.sh`.
+`<mods>/.merged_models/`, made again when a file changes): both can be on. NT's intro, victory and defeat scenes win there too (`model_with_scenes`),
+also with the NT model off, when the other mod's model gets them, and for the other side's fighter under HD Models: Player Only. Test: `tests/run_model_anims_test.sh`.
 
 Mod folders built with `charmod.py package` (and the Bartz Dissidia 1 moves since 5 Dec) do not use `retail_moves.txt`: their
 `install/abilities.add` lists the abilities, the folder's own **Settings > Mods** row is the switch, and roster.cpp treats the

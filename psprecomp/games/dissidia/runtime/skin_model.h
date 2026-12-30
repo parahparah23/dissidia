@@ -11,7 +11,7 @@
 namespace dissidia_skins {
 
 /// True when every size, reference, curve and vertex index of the model stays inside it and inside the game's limits. Else *why says what is wrong.
-bool skin_model_check(const std::vector<uint8_t>& gmo, std::string* why);
+bool skin_model_check(const std::vector<uint8_t>& gmo, std::string* why, size_t max = 3u << 20);
 /// The same for the aura file (.exex) of a costume: 1 to 8 whole records.
 bool skin_aura_check(const std::vector<uint8_t>& exex);
 /// Gives every motion the retail model has the retail length, rate and `trans_include` curves. False (gmo unchanged) if a motion or the bone is missing.
@@ -29,7 +29,7 @@ bool skin_rig_only_scenes(const std::vector<uint8_t>& rig, const std::vector<uin
 /// disc, all of them get a hidden copy of the disc's bone with all its curves, at the end of the bones of every model in the file
 /// (docs/formats.md "Hit bones"). skin_hits.cpp makes the game read those. Curves that nothing uses go, to make room.
 /// Call it after skin_model_travel. False (gmo unchanged): no room, or it came with hidden bones that are not the disc's.
-bool skin_model_hits(std::vector<uint8_t>* gmo, const std::vector<uint8_t>& retail, const std::vector<int>& bones, std::string* why);
+bool skin_model_hits(std::vector<uint8_t>* gmo, const std::vector<uint8_t>& retail, const std::vector<int>& bones, std::string* why, size_t max = 3u << 20);
 /// True when the model has exactly the hidden bones it needs.
 bool skin_model_same_hits(const std::vector<uint8_t>& gmo, const std::vector<uint8_t>& retail, const std::vector<int>& bones);
 /// The bones that hit volumes, throws and aim read: from the fighter's .objx (section 5) and the disc's model (head, waist, feet). Sorted.

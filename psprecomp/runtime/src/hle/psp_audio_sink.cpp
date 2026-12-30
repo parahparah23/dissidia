@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -55,6 +56,8 @@ std::atomic<int> g_master_vol{100};   // 0..100 percent, applied to the final mi
 std::mutex g_mtx;
 std::condition_variable g_cv;  // signalled by the SDL callback after consuming
 Source g_src[PSP_AUDIO_SRC_COUNT];
+struct Shot { std::shared_ptr<const std::vector<int16_t>> pcm; size_t at = 0; float volume = 1.f, fade = 0.f; };   // fade: volume lost per frame
+std::vector<Shot> g_shots;     // psp_audio_play; under g_mtx
 std::once_flag g_init_once;
 std::atomic<SDL_AudioDeviceID> g_dev{0};
 std::atomic<bool> g_opened{false};   // init_sink got a device; g_dev can still be 0 later, when a change of the speakers failed
@@ -101,6 +104,7 @@ void mix(int16_t* out, int frames) {
     static std::vector<int32_t> acc;
     const size_t w = size_t(g_channels);
     acc.assign(static_cast<size_t>(frames) * w, 0);
+    bool shots = false;
     const auto now = Clock::now();
     {
         std::lock_guard<std::mutex> lk(g_mtx);
@@ -138,10 +142,21 @@ void mix(int16_t* out, int frames) {
                 s.head = 0;
             }
         }
+        shots = !g_shots.empty();
+        for (Shot& s : g_shots) {
+            for (int i = 0; i < frames && s.at < s.pcm->size() && s.volume > 0.f; i++, s.at++, s.volume -= s.fade) {
+                const int32_t v = static_cast<int32_t>((*s.pcm)[s.at] * s.volume);
+                acc[size_t(i) * w] += v; acc[size_t(i) * w + 1] += v;
+            }
+        }
+        g_shots.erase(std::remove_if(g_shots.begin(), g_shots.end(), [](const Shot& s) { return s.at >= s.pcm->size() || s.volume <= 0.f; }), g_shots.end());
     }
     bool clipped = false;
     for (size_t i = 0; i < acc.size(); i++) {
         int v = acc[i];
+        constexpr float kKnee = 22000.f, kRoom = 32767.f - kKnee;
+        if (shots && std::abs(v) > int(kKnee))   // one-shots come on top of a full mix: rounded off instead of cut
+            v = int(std::copysign(kKnee + kRoom * std::tanh((std::abs(float(v)) - kKnee) / kRoom), float(v)));
         if (v > 32767) { v = 32767; clipped = true; }
         else if (v < -32768) { v = -32768; clipped = true; }
         out[i] = static_cast<int16_t>(v);
@@ -326,6 +341,18 @@ void psp_audio_push(int source, const int16_t* pcm, int frames, int channels, in
         for (int c = 2; c < w; c++)   // (a stereo grain on 5.1 speakers: the front pair)
             o[c] = channels == w ? static_cast<int16_t>((pcm[i * channels + c] * (c == 4 ? volL : c == 5 ? volR : (volL + volR) / 2)) >> 15) : int16_t(0);
     }
+}
+
+void psp_audio_play(std::shared_ptr<const std::vector<int16_t>> pcm, float volume) {
+    if (!pcm || pcm->empty() || !(volume > 0.f)) return;
+    std::call_once(g_init_once, init_sink);
+    if (!g_enabled || !g_dev) return;
+    std::lock_guard<std::mutex> lk(g_mtx);
+    if (g_shots.size() < 32) g_shots.push_back({std::move(pcm), 0, volume, 0.f});
+}
+void psp_audio_play_stop() {
+    std::lock_guard<std::mutex> lk(g_mtx);
+    for (Shot& s : g_shots) s.fade = std::max(s.fade, s.volume / (0.15f * SINK_RATE));
 }
 
 // Pace the caller: preferably hold it until the sink has drained `source` to at most g_lat_ms of audio (or the source's

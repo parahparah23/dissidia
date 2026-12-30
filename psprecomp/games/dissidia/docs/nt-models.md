@@ -229,6 +229,7 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
 | `p_<code>_<n>p.gmo` | NT's motions after 012's own, named `NT_<012 motion>`; the runtime swaps each pair while the game reads the file |
 | `p_<code>.scenes` | 012's camera rig with NT's victory and defeat shots (2220, 2230), swapped in the same way |
 | `p_<code>.shots` | the intro's camera (1100, 1110): eye, look-at, up vector, field of view, 30 a second |
+| `p_<code>.sounds` | NT's voices, effects and subtitles for the four scenes (`sound.table`), 1 to 4 MB each |
 | `p_<code>.share` | what the other players of an online match get (`scenes.share`, multiplayer.md "NT scenes") |
 
 - **The intro must not change the fight.** The first version put NT's shots in the camera rig and lengthened the stage's intro script. Both broke Battle Replays: a replay's pads
@@ -262,12 +263,72 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
 - **Parts shown** (`.shots` chunk `PART`: script, tick, bone, shown): NT parks weapons it doesn't use 10 m under the ground. Two recipe keys turn that into 012's parts: `joined`
   (Gabranth's joined swords, victory frames 0-38) and `left` (Shantotto's defeat: she is taken away, a small figure of her stays). The model reads the table of shown parts (model entry +0x10C, 3 bytes
   each: bone, shown, alpha; +0x8E of them) in `FUN_0886A180`; `nt_parts` changes it only for that call, so the game's own state stays.
-- **`bare`** (recipe, script: weapon bones): put 10 m under the ground in that scene. NT's Jecht has no sword in his victory and vs pose, though its bone stays in his hand (012's table of shown parts doesn't have his sword, `PART` can't hide it).
-- **`scene_rides`** (recipe): a 012 bone that follows another one in the scenes. Cloud's pauldron hangs on 012's `l_clavicle`, NT's on the chest: with the arm up it covered his face.
+- **Weapons shown** (`named`, `bare_frames`): NT's `rtm/<scene>/*.bin` and `.gepk` name the items of a scene (`w_xxx_NN`) and it shows no other. In a part of a scene that names none of the fighter's own, 012's weapons are hidden (`PART`) and put 10 m under the ground (012's table of shown parts doesn't have Jecht's sword).
+  Bartz has none in any scene; Vaan none in the vs pose and defeat; Exdeath, Jecht, Zidane none in the intro's first part. Where NT has one, 012's others are hidden (Bartz's copied axe). `joined` and `left` go before that.
+  While all are hidden, the timeline's `effect` events start nothing (`nt_effect`, camera.cpp; offline only, effects draw from a shared random sequence): Bartz's fire of a copied weapon.
+  A timeline's `summon_object` event brings nothing out in any NT scene (`nt_summon`, offline only): only Yuna's 1200 has one, 012's aeon behind her.
+- **`summon`** also carries props with several bones: Bartz's eight chocobo feathers in the intro's second part (`light`: drawn with 012's models too).
+  `PSPRECOMP_NT_SCENES_LOG=1` prints which parts 012 itself shows.
+  A weapon is placed by the part that sits on the hand alone (`Slots.rigid`): its tassel hangs as retail's does, and counting it turned Zidane's blades 20 degrees.
+- **`scene_rides`** (recipe: 012 bone, (012 bone a, 012 bone b, NT bone)): goes half with a, half with b turned as the NT bone is. NT skins Cloud's pauldron half to the chest and half to the
+  upper arm (`bone_329`, `bone_300`); all on 012's `l_clavicle` it covered his face, all on the chest it slid off the raised shoulder.
+- **`scene_strand`** (recipe: 012's bones, NT's first bone): Zidane's tail. NT's has 13 bones, 012's 3, so in the scenes each gets three joints (`joints.py`, as the fingers) that lie on
+  NT's curve. In a fight they rest on 012's bones, whose bends are spread `soft` metres to both sides (`_strand`). The tail has to lie with its middle on the bones: 5 cm under them every bend was a dent.
 - **`camera_stays`** (recipe, script: first frame, end, field of view, place): in these frames the camera stands where it is in frame `place` and turns with the body (`Retarget.stay`). In Golbez's victory NT's follows his dragon, which 012 has not: the picture was empty.
 - **`item`** (recipe: NT package, script, frame it is gone from): something NT's scene has beside the fighter, Tidus's and Jecht's blitzball. `add_item` puts it in the model as a part of its own (`nt_item`) on a new bone with rest size 0, so only the scene's motion shows it; `item_track` reads its way from NT's scene (clips with the item's bones). 012 has the ball as an effect (`P_TEN100_BLITZBALL_BODY`): starting that would change the game's state.
 - **Effects during the hold**: the game's effect tasks run on for the shown fighter (`kEffectTasks`, framerate.cpp), else Kuja's glows stood still beside his moving orbs. Recipe `paint` colours
   weapon pictures (his orbs are ice blue, their colour in NT comes from the effect).
+- **Joints NT doesn't drive** (version 25). 012's helper bones round elbows, shoulders and hips stand still unless a motion turns them, so bent arms pinched. `Retarget._helpers` fits, from
+  012's own motions, how each one follows its limb (1 to 6 degrees off) and writes them into NT's.
+- **Hands**: 012 has one bone for the four fingers and one for the thumb, so fingers always close as one piece. `_finger` turns them so that their mean curve lies on NT's. The mesh
+  rests in 012's grip, so the rest curves are needed: `hands.REST`, from each built model's `grip_rig.json`; make it anew when the grip fit changes. The turn of a wrist is shared with the
+  forearm, but a small ring or bolt at the cuff goes whole with one of them (`fit.hard_pieces`).
+- **Held weapons** (`_grip`): placed by the palms, by the hand NT has on them; two-handed ones are laid through both palms. Before, they kept NT's place over 012's shorter arms, so Kain's
+  spear missed his hand. Jecht has no sword in his victory and "vs" pose on purpose.
+- **Cuts inside a clip** (`jumps`): some NT camera clips hold two shots. Unmarked, the picture between them was blended.
+- **The trembling was the zoom.** The render thread is up to a frame behind, and the zoom of NT's changing lens was read when a list was drawn, not when it was made. Each list now carries
+  its own (`GePendingList::fov_k`, `ge_fov_list_scale`). `PSPRECOMP_VP_LOG=1` prints every camera drawn.
+  The zoom is worked out after the camera update (`g_nt_fov`), not in SetEye: 012's own script changes its field of view between the two (first 24 ticks and last one of the quick intro),
+  which drew NT's up to 30 % too long and then let it snap back.
+- **Cloth NT doesn't drive** (version 26) stands as in 012's idle in every scene, then the springs swing it. Taken from the first frame of 012's own victory or defeat it was splayed for another
+  pose: Exdeath's back skirt stuck through his cape.
+- **Capes in the scenes** (version 28, `drape.py`): cloth, worked out while the mod is converted. The springs' limits count from the chest, so in NT's bowed and kneeling poses 012's chains held a cape
+  out like a board whatever their settings. Now each cape is a sheet over its chains (`mant` bones), fixed along its top, that falls on NT's own body and on the floor; the bones get its shape as keys and
+  the runtime leaves its springs off them (`.shots` chunk `HELD`: count, bones; `nt_springs`). It is the same with 012's models and on both sides online, and costs the game nothing.
+  - **Rest shape**: a built cape doesn't lie on 012's bones (NT models Bartz's blown back). `capes.py` has each one's measured middle lines; make it anew after a change to a body's fit:
+    `python3 -m ntmod.drape <disc> <mod folder>...`. Without a row there the cape hangs along 012's bones.
+  - **Its top** goes with the nearest bone NT moves, or with the chest where it is below the hips' height and would hang from a collar bone: Golbez's raised arm swung it a metre out before him.
+  - **The body it lies on** (`Retarget._body`) must not hold NT's own cape, what hangs from the chest below the hips, or hair (the Onion Knight's plumes held his up). Down on the knees skirts are left out too.
+  - **After a cut** to another pose (`leaps`) the body comes from standing to it first and the cloth comes to rest on it; none of that is shown.
+  - **Stiffness** (`SHEAR`, `BEND`): 0.3 / 0.12 let a cape stand up by itself like a shell. `WIDE` keeps a soft one from twisting into a rope.
+  - A bone keeps its length where cloth folds up on the floor, so there it is laid flat.
+  - `PSPRECOMP_NT_CAPES=0` gives the springs back. Skirts are still theirs, and can show through a cape.
+- **Cuts between poses** (chunk `CUTS`): there the springs that still run get 60 rounds to settle before the picture is shown.
+- In NT's scenes the cape's pull is straight down (`nt_springs`, camera.cpp): the saved direction only turns with the actor, and NT turns the body itself.
+- Bartz's cape needs `loose_from: wep16, wep17` in his recipe: retail draws his only in EX, as weapon parts, so NT's had been stiff on his chest. `loose_from` is per NT package: his red
+  outfit needs its own. `swing` (parts): NT's cape flares out past the reach of 012's chain, so its hem had stayed on the chest and stood out like a board when he bowed.
+- **Finger joints** (`joints.py`, version 27): 012 has one bone for four fingers and one for the thumb. The models get three per finger under those: the scenes' motions
+  move them, and `curl.py` in 012's own motions (recipe `hand_reach`: how far an empty hand may open, Garland 1.0). 012's own models get the bones without skin, so a motion's bytes are the same for both (online). Up to 113 bones (Bartz), the game's limit is 128.
+  `hands.py` holds where each model's finger joints and tips lie at rest; after a change to the grip fit make it anew from fresh builds:
+  `python3 -m ntmod.hands <mod folder>...` (reads `grip_rig.json`; Lightning has none, her rows stay). Straight tips in that table closed every hand about 40 degrees too far.
+- **Summons** (`summon.py`): Yuna's Valefor is part of her model and shown in her scenes only, with the NT models only.
+- **Effects** (`effects.py`, recipe `effects`, version 29): Exdeath's rift with its sparks and flash, Cloud of Darkness's smoke and flash in the defeat. They are flat cards in the
+  fighter's model on bones of size 0, shown by the scene's motion only. Place, turn and time come from NT's records in `Event_<scene>.bin` (`EV_<name>`; the rift is on bone 21), the
+  pictures from the scene's `.gepk`. NT's particle programs are not read: growth, sparks and smoke are written by hand after the reference clips. The see-through rims need the `.face`
+  row "soft", which 012's own models don't have. `scene_events` pins a scene's NT event where the best-view pick is wrong (Exdeath: 30100, which goes on with the rift).
+- **Zidane's braid** (`scene_braid`) hangs down or lies on his back. **Yuna's dress** (`scene_dress`: bone, axis out of the cloth, depth, lift) spreads on the floor when she kneels;
+  `scene_hems` gives a costume two more bones for the hem on her shins, which a fight leaves at rest.
+- **Forearms** (`_forearms`, version 26): NT spreads a hand's twist over three bones along the forearm, 012 has none, so the skin blended up to 150 degrees at the wrist and went flat.
+  In the scenes the forearm takes half of it, 45 degrees at most; the hand's place and turn stay. 012's own motions (fights) keep the whole twist at the wrist.
+- **A fighter NT takes away** goes under the ground there, the weapon's bone does not (Exdeath's defeat): it is put away with him. Shantotto's held staff is `wep1`; `wep0` is her EX scythe.
+- **Sounds and words** (`ntmod/sound.py`, format in its head; runtime `nt_sounds_step` in camera.cpp, `psp_audio_play`): played on the drawn scene's clock, beside the game's own mix, so nothing
+  in the game's memory changes. While they are on, 012's line starts silent (`nt_line`), its caption shows NT's words, and its pose sounds are left out (`dissidia_nt_quiet`). Both NT languages are
+  in the file; System > Voice Language picks one, the words are always English. Steps always sound like stone. **Offline only**: online 012's line stays for everybody.
+  - The quick intro's motion has no line in NT: it borrows the long intro's last one. In the "vs" shot after a long intro it is left out, else he says it twice.
+  - The enemy's pose already runs unseen during the player's shot and starts anew for his own: his sounds count from there.
+  - NT's sounds are mastered to full scale: played at 0.8, and the mix is rounded off above 22000 while one plays (`mix`), else the victory music clipped.
+  - `PSPRECOMP_NT_SOUNDS=0` = off, `PSPRECOMP_NT_SCENES_LOG=1` prints each one, `PSPRECOMP_AUDIO_DUMP=<file>` records the mix (it appends: delete the file first). A test's voice language comes
+    from its settings file (`BT_VOICE=jp`), not from `PSPRECOMP_VOICE`.
 - Check after a change: a Battle Replay with an NT fighter must end with `[REPLAY] over at frame N of N` with the scenes on (`PSPRECOMP_REPLAY_PLAY`, [battle-replay.md](battle-replay.md)).
   `PSPRECOMP_NT_SCENES_LOG=1` prints the drawn camera, `PSPRECOMP_NT_SCENES=0/1` overrides the setting.
 
@@ -619,8 +680,12 @@ bones 012 lacks; the skin and the cloth on it were each folded onto 012's bones 
   them: `weapons['forms'] = {section: slot steps}` (Onion Knight's Ninja and Sage, Cecil's Paladin). NT keeps a form's or a set's weapons
   under other names: `w_for101_01`, `w_thr102_04`, `w_for100_00_2p1c` (alternate designs). Compare shapes before saying NT has none.
 - NT has no EX gloves for Tifa, no separate wings for Kefka: Tifa and Kefka have no `weapons` entry, so retail's stay.
-- NT has no Ultima Weapon, Lion Heart or Caladbolg either (Cloud, Squall and Tidus `wep1`, their EX weapons; NT's nearest is a purple
-  sword): no slot for it, so retail's stays, and `weapon_hd` leaves pictures that are still retail's alone.
+- NT has no Lion Heart or Caladbolg either (Squall and Tidus `wep1`, their EX weapons): no slot for it, so retail's stays, and `weapon_hd` leaves
+  pictures that are still retail's alone. Cloud's Ultima Weapon is NT's `w_sev100_00_3p1c`.
+- **Each outfit's own weapon** (version 27): where retail's outfits carry different weapons, `weapons['costumes'] = {'3p': {items, slots, forms}}` (`weapon_sets`) gives
+  the nearest NT design (Kain, Cecil, Garland, the Emperor, Warrior of Light's shields, Terra, Bartz, Cloud, Shantotto). Outfits whose retail weapon has the same shape keep the default.
+- **Slots that stay retail's on a texture an NT weapon needs** (`('retail', slot)`, `_beside`): NT's picture in the upper half of the sheet, retail's in the lower, one sheet per outfit.
+  Vaan: NT has only the first of his 18 weapons, and `wep14`-`16` share its texture.
 - The fit tries both ends and two rolls and takes the nearest shape. On a weapon with a blade at each end, or a guard of two sides,
   the scores nearly tie and the wrong one can win (Kain's spear was upside down, Gabranth's joined swords end for end, Cecil's lance had
   its tassel on top): `('fit', slot, item, (end for end, 0 or 180))` gives the way. Compare each new weapon with retail's in one view.
@@ -670,3 +735,9 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
   On screen: a distant partner is the simple model for one or two pictures. `PSPRECOMP_MODEL_LOD_ONE_NEW=0` = all at once. Off with "Simple When Far" off.
   Deck, three fights each: t = 0.01 s 249 -> 226 ms, but t = 0.04 s 106 -> 126 ms: the same work in two frames, no gain worth naming.
 - Left on the RP6: t = 0.01 s, 120-145 ms (one new NT fighter there, so nothing to spread).
+
+## Body fixes of version 29
+
+- `_tuck` (all): neck skin under a collar or scarf goes with the cloth over it (Vaan, Squall: the neck came through).
+- `fit.pad` (all): colours are spread outside the UV islands; NT's dark fill there was filtered in and drew a seam on arms (Cloud).
+- `covered` {part: (bone, height)}: skin always under clothes isn't drawn (Tidus's thigh). `plug` [(part, height)]: a lid on an open armour rim (Exdeath's shoulder and chest).

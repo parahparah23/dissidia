@@ -59,8 +59,25 @@ int main() {
         const float tick = 78.f; uint32_t w[6] = {0x54524150u, 1u, 1200u, 0u, 54u, 1u}; std::memcpy(&w[3], &tick, 4);
         for (uint32_t x : w) for (int i = 0; i < 4; i++) pa.push_back(uint8_t(x >> 8 * i));
         save("nt_scenes_test.shots", pa);
-        const auto np = dissidia::nt_scene_shots("nt_scenes_test.shots");
+        auto np = dissidia::nt_scene_shots("nt_scenes_test.shots");
         assert(np.parts.size() == 1 && np.parts[0].script == 1200 && np.parts[0].tick == 78.f && np.parts[0].bone == 54 && np.parts[0].shown == 1);
+        np.parts = {{1200, 0.f, 54, 0}, {1200, 0.f, 55, 0}, {1200, 78.f, 54, 1}};
+        assert(np.no_parts(1200, 77.f) && !np.no_parts(1200, 78.f) && !np.no_parts(1100, 0.f));
+        Bytes c = pa;                                 // and where the pose jumps, after them
+        const uint32_t cn = 1, cs = 1210; const float ct = 60.f;
+        c.insert(c.end(), {'C', 'U', 'T', 'S'});
+        for (const void* v : {(const void*)&cn, (const void*)&cs, (const void*)&ct}) c.insert(c.end(), (const uint8_t*)v, (const uint8_t*)v + 4);
+        const dissidia::NtShots nc = dissidia::nt_scene_shots(c);
+        assert(nc.parts.size() == 1 && nc.cuts.size() == 1);
+        assert(nc.jumped(0, 0.f, 1210, 0.f) && !nc.jumped(1210, 56.f, 1210, 58.f) && nc.jumped(1210, 58.f, 1210, 60.f) && !nc.jumped(1210, 60.f, 1210, 62.f));
+        assert(nc.jumped(1210, 300.f, 1210, 60.f) && !nc.jumped(1200, 58.f, 1200, 60.f));      // back to the cut to loop; another scene's
+        c.insert(c.end(), {'H', 'E', 'L', 'D'});      // and the bones the springs leave alone
+        const uint32_t pn[3] = {2, 40, 39};
+        c.insert(c.end(), (const uint8_t*)pn, (const uint8_t*)(pn + 3));
+        const dissidia::NtShots nu = dissidia::nt_scene_shots(c);
+        assert(nu.cuts.size() == 1 && nu.held == std::vector<uint32_t>({40, 39}));
+        c.pop_back();
+        assert(dissidia::nt_scene_shots(c).parts.empty());
         save("nt_scenes_test.shots", Bytes(pa.begin(), pa.end() - 1)); assert(dissidia::nt_scene_shots("nt_scenes_test.shots").scripts.empty());
     }
     save("nt_scenes_test.shots", Bytes(fe.begin(), fe.end() - 1)); assert(dissidia::nt_scene_shots("nt_scenes_test.shots").scripts.empty());
@@ -70,5 +87,22 @@ int main() {
     assert(dissidia::nt_scene_shots("nt_scenes_test.shots").scripts.empty());
     // the hold: 012 leaves the pose at tick 158, NT's 185 frames last to 368; a scene that fits needs none
     assert(dissidia::nt_hold_until(185) - dissidia::kHoldFrom == 368.f - dissidia::kIntroEnd && dissidia::nt_hold_until(60) == 0.f && dissidia::nt_hold_until(0) == 0.f);
+    {   // the sounds: one clip for both languages, a line in each, its words; a damaged file gives nothing
+        Bytes b{'N', 'T', 'S', 'N'};
+        for (uint32_t x : {1u, 3u, 3u, 1u, 2u, 1u, 3u}) put32(b, x);                                   // version, cues, clips, lines, the clips' lengths
+        auto cue = [&](uint32_t clip, uint32_t language, uint32_t voice, float tick) {
+            for (uint32_t x : {1110u, clip, language, voice}) put32(b, x);
+            for (float v : {tick, 0.5f}) { uint32_t u; std::memcpy(&u, &v, 4); put32(b, u); }
+        };
+        cue(0, 0, 0, 4.f); cue(1, 1, 1, 0.f); cue(2, 2, 1, 0.f);
+        put32(b, 1110); put32(b, 2); add(b, Bytes{'H', 0, 'i', 0});
+        for (int i = 0; i < 6; i++) { b.push_back(uint8_t(i)); b.push_back(1); }
+        const auto en = dissidia::nt_scene_sounds(b, 1), jp = dissidia::nt_scene_sounds(b, 2);
+        assert(en.cues.size() == 2 && en.has(1110) && en.speaks(1110) && !en.has(1200) && en.lines.at(1110) == u"Hi");
+        assert(en.clips.size() == 3 && en.clips[0]->size() == 2 && (*en.clips[1])[0] == 258 && !en.clips[2]);
+        assert(jp.cues.size() == 2 && !jp.clips[1] && jp.clips[2]->size() == 3 && jp.clips[2]->back() == 261);
+        for (size_t n = 0; n < b.size(); n++) assert(dissidia::nt_scene_sounds(Bytes(b.begin(), b.begin() + long(n)), 1).cues.empty());
+        b[36] = 9; assert(dissidia::nt_scene_sounds(b, 1).cues.empty());                                 // a clip that is not there
+    }
     std::puts("nt_scenes ok");
 }

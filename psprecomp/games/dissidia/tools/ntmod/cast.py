@@ -80,6 +80,9 @@ CAST['fiv100'] = {'name': 'Bartz',
  'tags': {},
  'rebind': {},
  'cape': {'parts': [9], 'chain': [], 'top': 0.15},
+ 'swing': [17, 19, 20, 21, 22],
+ 'summon': {'path': 'item/w_fiv100_14.gmpk', 'script': 1100, 'events': ('30100', '20100'), 'bones': 8, 'hand': 'r_wep', 'light': True},   # the chocobo feather he throws up, and seven more that fly with it; NT has no weapon on him in any scene
+ 'loose_from': ('wep16', 'wep17'),   # retail's Bartz has a cape only in EX, as weapon parts: NT's found no swing bones and was stiff on his chest
  'mod': {'folder': 'bartz-nt',
          'code': 'fiv100',
          'display': 'Bartz: Dissidia NT model',
@@ -102,7 +105,8 @@ CAST['fiv100'] = {'name': 'Bartz',
              'slots': [('fit', 'wep0', 'one100_00'), ('fit', 'wep1', 'two100_02'), ('fit', 'wep2', 'thr100_00'), ('fit', 'wep3', 'for100_00'),
                        ('fit', 'wep4', 'sev100_00'), ('fit', 'wep5', 'nin100_00'), ('fit', 'wep6', 'nin100_02'), ('fit', 'wep7', 'fiv100_00', (False, 0)),
                        ('fit', 'wep10', 'one100_01'), ('fit', 'wep11', 'two100_07'), ('fit', 'wep12', 'for101_01', (False, 180)), ('fit', 'wep13', 'eht100_00'),
-                       ('fit', 'wep14', 'nin100_01'), ('fit', 'wep15', 'ten100_00'), ('empty', 'wep16'), ('empty', 'wep17')]}}
+                       ('fit', 'wep14', 'nin100_01'), ('fit', 'wep15', 'ten100_00'), ('empty', 'wep16'), ('empty', 'wep17')],
+             'costumes': {'2p': {'items': {'fiv100_00': 'item/w_fiv100_00_5p1c.gmpk'}}}}}   # the blue Brave Blade
 
 CAST['fiv200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face sheet (_01a)
  'name': 'Exdeath',
@@ -111,6 +115,11 @@ CAST['fiv200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face s
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [15],
+ 'plug': [(101, 2.02), (102, 1.96)],   # shoulder armour and chest: open under the raised arm
+ 'effects': {'p_fiv200_space': 'rift', 'p_fiv200_flash': 'flash', 'p_fiv200_particles': 'dots', 'p_fiv200_10100particles': 'dots'},   # the void: he takes his sword out of it, and walks into it when he loses
+ 'effect_pictures': 'rtm/p_fiv200_10100/Event_p_fiv200_10100.gepk',
+ 'effect_size': {'50000': 1.6},   # all of him goes in
+ 'scene_events': {1100: (('10100',), ('30100',))},   # the one that goes on with the rift: the sword comes out of it
  'drop': [],
  'hair': {'texture': 12, 'tint': [0.450, 0.413, 0.375]},
  'face': {'texture': None, 'part': None, 'keep': []},
@@ -164,7 +173,11 @@ CAST['for100'] = {'name': 'Cecil',
  # lance and sword, the Dark Knight's and (form 1) the Paladin's
  'weapons': {'one_sheet': True, 'items': {k: 'item/w_%s.gmpk' % k for k in ('for101_01', 'for101_01_2p1c', 'for100_00', 'for100_00_2p1c')},
              'slots': [('fit', 'wep0', 'for101_01', (False, 180)), ('fit', 'wep1', 'for101_01_2p1c')],
-             'forms': {1: [('fit', 'wep0', 'for100_00'), ('fit', 'wep1', 'for100_00_2p1c')]}}}
+             'forms': {1: [('fit', 'wep0', 'for100_00'), ('fit', 'wep1', 'for100_00_2p1c')]},
+             'costumes': {'3p': {'items': {'for101_01': 'item/w_for101_01_3p1c.gmpk', 'for101_01_2p1c': 'item/w_for101_01_4p1c.gmpk',   # grey; the white Paladin's
+                                           'for100_00': 'item/w_for100_00_3p1c.gmpk', 'for100_00_2p1c': 'item/w_for100_00_4p1c.gmpk'},
+                                 'slots': [('fit', 'wep0', 'for101_01'), ('fit', 'wep1', 'for101_01_2p1c')],
+                                 'forms': {1: [('fit', 'wep0', 'for100_00', (False, 0)), ('fit', 'wep1', 'for100_00_2p1c')]}}}}}   # end for end by shape alone
 
 CAST['for110'] = {'name': 'Kain',
  'package': 'character/p_for110_1p1c/p_for110_1p1c.gmpk',
@@ -195,7 +208,11 @@ CAST['for110'] = {'name': 'Kain',
  'tex': 4096,
  'skin': 'nt',
  # its way round given: the barbed point down in his idle (both ends are blades: the shape fit had it upside down, 0.085 to 0.095)
- 'weapons': {'items': {'w_for110_00': 'item/w_for110_00.gmpk'}, 'slots': [('fit', 'wep0', 'w_for110_00', (False, 0))]}}
+ 'weapons': {'items': {'w_for110_00': 'item/w_for110_00.gmpk'}, 'slots': [('fit', 'wep0', 'w_for110_00', (False, 0))],
+             # retail's other spears: the forked one, the traveller's; both have the double-pointed one in EX Mode
+             'costumes': {c: {'one_sheet': True, 'items': {'w_for110_00': 'item/w_for110_00_%s.gmpk' % v, 'ex': 'item/w_for110_00_3p1c.gmpk'},
+                              'slots': [('fit', 'wep0', 'w_for110_00', way)], 'forms': {1: [('fit', 'wep0', 'ex')]}}
+                          for c, v, way in (('2p', '2p1c', (True, 0)), ('3p', '4p1c', None))}}}
 
 GOLBEZ_CAPE = {'bones': [['b_mant3c', 'b_mant3b', 'b_mant3a'], ['l_mant2c', 'l_mant2b', 'l_mant2a'], ['l_mant1c', 'l_mant1b', 'l_mant1a']],
                'neck': ((0.18, 0.32), (1.75, 2.0)), 'y': (2.1, 1.6)}   # round his shoulders to the front, as 012's (user, 18 Dec)
@@ -248,7 +265,7 @@ CAST['for200'] = {'wrap': [{'part': 3, **GOLBEZ_CAPE}],
  'weapons': None}
 
 def _tail(*parts):   # Zidane's tail, along 012's (each outfit numbers its parts anew)
-    return [{'part': list(parts), 'chain': ['tail3', 'tail2', 'tail1'], 'turn': False, 'host': 'hip', 'top': 0.1}]
+    return [{'part': list(parts), 'chain': ['tail3', 'tail2', 'tail1'], 'turn': False, 'host': 'hip', 'top': 0.1, 'soft': 0.16}]
 
 
 CAST['nin100'] = {'name': 'Zidane',
@@ -264,6 +281,8 @@ CAST['nin100'] = {'name': 'Zidane',
  'tags': {},
  'rebind': {},
  'hang': _tail(6, 40),
+ 'scene_braid': 'b_hair',
+ 'scene_strand': (('tail3', 'tail2', 'tail1'), 'bone_400'),   # in NT's scenes along NT's own 13 bones, from this one
  'pin': {51: {'b_hair': 1.0},   # the hair tail (cloth bones the fit put on the right hand)
          104: {'belt': 1.0}, 105: {'belt': 1.0}},   # the sheath in one piece: its tip had stayed on the hip, bent off
  'cape': None,
@@ -344,10 +363,14 @@ CAST['one100'] = {'name': 'Warrior of Light',
  'skin': 'nt',
  'weapons': {'items': {'w_one100_00': 'item/w_one100_00.gmpk',
                        'w_one100_01': 'item/w_one100_01.gmpk',
-                       'w_one100_02': 'item/w_one100_02.gmpk'},
-             'slots': [('best', 'wep0'), ('best', 'wep1')]}}
+                       'w_one100_02': 'item/w_one100_02.gmpk', 'red': 'item/w_one100_01_5p1c.gmpk'},
+             'one_sheet': True,
+             'slots': [('fit', 'wep0', 'w_one100_00'), ('fit', 'wep1', 'w_one100_01')],
+             'forms': {1: [('fit', 'wep0', 'w_one100_00'), ('fit', 'wep1', 'red')]},      # retail's shield is red there, and in the 2nd costume
+             'costumes': {'2p': {'slots': [('fit', 'wep0', 'w_one100_00'), ('fit', 'wep1', 'red')]}, '3p': {'forms': {}}}}}
 
-CAST['one200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face sheet (_01a)
+CAST['one200'] = {'hand_reach': 1.0,   # his claws close round the shaft further from the palm
+ 'face_sheet': False,   # helmeted: the 012 rigs have no face sheet (_01a)
  'retail_skin': [(4, 1.75, 1.95)],   # the cape's collar: it went up with his raised arm and bared the hollow chest under it
  'name': 'Garland',
  'package': 'character/p_one200_1p1c/p_one200_1p1c.gmpk',
@@ -386,7 +409,9 @@ CAST['one200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face s
                        ('rod', 'wep1', 'wep0'), ('rod', 'wep2', 'wep0'), ('rod', 'wep3', 'wep0'),
                        ('like', 'wep4', 'wep5'),
                        ('hold', 'wep6', 'w_one200_01', 'r_wep', False),   # the sword split in two: without the piece in wep7
-                       ('hold', 'wep7', 'w_one200_02', 'l_wep', None)]}}
+                       ('hold', 'wep7', 'w_one200_02', 'l_wep', None)],
+             'costumes': {c: {'items': {'w_one200_0%d' % n: 'item/w_one200_0%d_%s.gmpk' % (n, v) for n in range(3)}}
+                          for c, v in (('2p', 'ex3p1c'), ('3p', '2p1c'))}}}                 # the plain grey one; the black one with the fire in it
 
 CAST['sev200'] = {'name': 'Sephiroth',
  'hang': [{'part': 35, 'bone': 'r_chain1', 'top': 0.1},   # the beads on his wrist: half on the arm they stood out stiff behind it
@@ -447,7 +472,9 @@ CAST['six100'] = {'name': 'Terra',
  'rig': 'models/p_six100_1p.gmo',
  'tex': 4096,
  'skin': 'nt',
- 'weapons': {'items': {'w_six100_00': 'item/w_six100_00.gmpk'}, 'slots': [('best', 'wep0')]}}
+ 'weapons': {'items': {'w_six100_00': 'item/w_six100_00.gmpk'}, 'slots': [('best', 'wep0')],
+             'costumes': {'3p': {'one_sheet': True, 'items': {'ice': 'item/w_six100_00_3p1c.gmpk'}, 'slots': [('fit', 'wep0', 'w_six100_00')],
+                                 'forms': {1: [('fit', 'wep0', 'ice')]}}}}}     # the teal Trance's
 
 def _plume(r, item, parts, cards=False):   # Kefka's plume: an NT item on his head (012 has it on the body, and his EX wings in the weapon slots)
     ids = [1000 + k for k in range(parts)]
@@ -495,6 +522,7 @@ CAST['ten100'] = {'name': 'Tidus',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [32, 33, 34, 35, 36],
+ 'covered': {19: ('r_femur', 0.62)},   # the thigh in the long trouser leg
  'drop': [31, 210, 216],
  'hair': {'texture': 24, 'tint': [0.44, 0.32, 0.16]},   # honey (0.63 0.51 0.27 and 0.52 0.40 0.20 came out bright yellow),
  'face': {'texture': 20, 'part': 21, 'keep': []},
@@ -520,6 +548,10 @@ CAST['ten100'] = {'name': 'Tidus',
  'weapons': {'items': {'w_ten100_00': 'item/w_ten100_00.gmpk'}, 'slots': [('best', 'wep0')]}}
 
 CAST['ten110'] = {'name': 'Yuna',
+ # the wedding dress: its train, and the panels at its sides with what 012 has on the shins
+ 'scene_dress': {'b_cloth': (1, 0.32, 0.16), 'lb_cloth1': (2, 0.13, 0.03), 'rb_cloth1': (-2, 0.13, 0.03), 'l_tibia_00': (2, 0.13, 0.03), 'r_tibia_00': (-2, 0.13, 0.03)},
+ 'scene_hems': ('ten110_3p',),
+ 'summon': {'path': 'item/w_ten110_02.gmpk', 'script': 1100, 'events': ('10100', '30100'), 'bones': 36},   # Valefor, whose head she strokes
  'package': 'character/p_ten110_1p1c/p_ten110_1p1c.gmpk',
  'cloth_smooth': 24,   # cloth weight passes: at 4 the sleeve's lining came through its outside at the bent elbow
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
@@ -550,7 +582,6 @@ CAST['ten110'] = {'name': 'Yuna',
 
 CAST['ten200'] = {'name': 'Jecht',
  'item': {'path': 'item/w_ten200_01.gmpk', 'script': 1200, 'until': 108},   # the ball he kicks away (it then stays in the air where it burst)
- 'bare': {1110: ('r_wep',), 1200: ('r_wep',)},   # NT shows him without his sword there: it lay across his crossed arms
  'rigid': [{'part': 100, 'bone': 'shoulder'}],   # the pauldron: metal, it bent with his arm in his idle
  'package': 'character/p_ten200_1p1c/p_ten200_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [3]},   # G1M 3: the set with the shoulder armour of the NT reference (G1M 2 has none)
@@ -616,6 +647,8 @@ CAST['thr100'] = {'name': 'Onion Knight',
 CAST['thr200'] = {'name': 'Cloud of Darkness',
  'cloth': [1, 2], 'loose_from': ['wep2'],   # the cape (NT swings it on its own bones, unflagged) onto retail's cape: her wep2
  'cutout': [4],   # the body markings: their alpha is their shape (drawn opaque, grey blocks lay over her skin)
+ 'effects': {'p_thr200_50000_smoke': 'smoke', 'p_thr200_50000_flash': 'flash'},   # what hides her going away in the defeat
+ 'effect_pictures': 'rtm/p_thr200_10000/Event_p_thr200_10000.gepk',
  'package': 'character/p_thr200_1p1c/p_thr200_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
@@ -671,6 +704,7 @@ CAST['two100'] = {'name': 'Firion',
  'tex': 4096,
  'skin': 'nt',
  'weapons': {'one_sheet': True, 'items': {'w_two100_0%d' % n: 'item/w_two100_0%d.gmpk' % n for n in (1, 2, 3, 5, 6, 7, 8)},
+             'scene_as': {'w_two100_00': 'w_two100_01'},    # the sword in its scabbard: NT has only its hilt there
              'slots': [('fit', 'wep0', 'w_two100_01'), ('fit', 'wep1', 'w_two100_02'), ('fit', 'wep2', 'w_two100_08'),
                        ('fit', 'wep3', 'w_two100_05'), ('fit', 'wep4', 'w_two100_07'), ('fit', 'wep5', 'w_two100_03'),
                        ('fit', 'wep6', 'w_two100_06'),
@@ -715,7 +749,8 @@ CAST['two200'] = {'name': 'The Emperor',
  'weapons': {'items': {'w_two200_00': 'item/w_two200_00.gmpk',
                        'w_two200_01_3p2c': 'item/w_two200_01_3p2c.gmpk',
                        'w_two200_01_3p3c': 'item/w_two200_01_3p3c.gmpk'},
-             'slots': [('best', 'wep0')]}}
+             'slots': [('best', 'wep0')],
+             'costumes': {c: {'items': {'w_two200_00': 'item/w_two200_00_%s.gmpk' % v}} for c, v in (('2p', '5p1c'), ('3p', '3p1c'))}}}   # purple; dark red
 
 
 def look_defaults(_r):   # every NT recipe's look (build.py applies it to Lightning, Cloud and Squall too)
@@ -733,7 +768,7 @@ def look_defaults(_r):   # every NT recipe's look (build.py applies it to Lightn
 
 
 # ---- fighters NT has under another code (16 Dec): Tifa = NT's DLC dlc110, Gabranth = dlc120, Shantotto = ele100, Vaan = twe100
-# (survey drafts; Vaan keeps his 012 weapons: 18 weapon parts, NT has one sword for him)
+# (survey drafts; Vaan keeps his other 012 weapons: 18 weapon parts, NT has one sword for him)
 TIFA_HAIR = ['bone_%d' % k for k in [*range(401, 408), *range(1050, 1061)]]   # NT's long hair and its tied end
 CAST['sev110'] = {'hang': [{'part': [3, 22], 'nt': TIFA_HAIR, 'chain': ['b_hair3', 'b_hair2', 'b_hair1']}],
   'pin': {100: {'l_foarm': 1.0}, 200: {'l_foarm': 1.0}},   # the elbow guard: its own model with no bone, it stayed at her hip
@@ -762,7 +797,7 @@ CAST['sev110'] = {'hang': [{'part': [3, 22], 'nt': TIFA_HAIR, 'chain': ['b_hair3
   'wear': ['item/w_dlc110_00.gmpk']}
 
 CAST['gst100'] = {'cape': None,
-  'left': ('m_wep', 'wep2', 'wep0'),   # what NT leaves in her place when she is beaten: its bone, its part; her staff's part
+  'left': ('m_wep', 'wep2', 'wep1'),   # what NT leaves in her place when she is beaten: its bone, its part; her staff's part
   'double_sided': [20, 21, 22],
   'drop': [200],
   'face': {'keep': [], 'part': 14, 'texture': 16},
@@ -786,7 +821,8 @@ CAST['gst100'] = {'cape': None,
   'weapons': {'one_sheet': True, 'items': {'w_ele100_00': 'item/w_ele100_00.gmpk',
                         'w_ele100_01': 'item/w_ele100_01.gmpk',
                         'w_ele100_02': 'item/w_ele100_02.gmpk'},
-              'slots': [('best', 'wep0'), ('best', 'wep1'), ('best', 'wep2')]}}
+              'slots': [('best', 'wep0'), ('best', 'wep1'), ('best', 'wep2')],
+              'costumes': {'3p': {'items': {'w_ele100_00': 'item/w_ele100_00_4p1c.gmpk'}}}}}
 
 CAST['gst120'] = {'cape': None,
   'double_sided': [12, 14, 15, 16],
@@ -811,7 +847,10 @@ CAST['gst120'] = {'cape': None,
   'skin': 'nt',
   'tags': {},
   'tex': 4096,
-  'weapons': None}
+  'weapons': {'items': {'w_twe100_00': 'item/w_twe100_00.gmpk'}, 
+              'slots': [('fit', 'wep0', 'w_twe100_00'),               # the sword NT has of his 18 weapons
+                        *[('retail', s) for s in ('wep14', 'wep15', 'wep16')]],   # retail's, on the sword's texture
+              'costumes': {'2p': {}, '3p': {}}}}                      # (each with its own colours of those three)
 
 CAST['gst200'] = {'cape': {'chain': [], 'parts': [4], 'top': 0.15},
   'double_sided': [5, 6, 7, 10],
@@ -848,7 +887,7 @@ for _r in CAST.values():
 
 # ---- NT's own forms for the 012 EX Mode / second form model sections (build.py 'ex': {section: recipe fields}, the
 # section worked on swapped in, charmod_gmo.swap_section). Fighters with no NT form get the main NT body there.
-_PACKAGE_KEYS = ('tex_gain', 'girth', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth', 'ride', 'straight', 'skirt', 'coil', 'hue', 'colours')   # tuned on the main package's texture / part / bone numbers
+_PACKAGE_KEYS = ('tex_gain', 'girth', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth', 'swing', 'ride', 'straight', 'skirt', 'coil', 'hue', 'colours', 'covered', 'plug')   # tuned on the main package's texture / part / bone numbers
 _FORM_KEYS = ('package', 'g1m', 'grip', 'double_sided', 'drop', 'hair', 'face', 'lashes', 'lids', 'tags', 'rebind', 'cape')
 
 
@@ -895,6 +934,7 @@ CAST['two200']['lean'] = ('mant', '^b_hair')                     # his long hair
 CAST['nin200']['repose'] = KUJA_TRANCE['repose'] = [{'nt': ['bone_415', 'bone_416', 'bone_417', 'bone_1000', 'bone_1001', 'bone_1002', 'bone_1003'],
                                                     'mid': 'bone_1001', 'game': ('b_hair2', 'b_hair1')}]
 CAST['nin200']['ex'] = {1: KUJA_TRANCE}
+CAST['nin200']['scene_items'] = {'m_wep%d_c' % i: 'bone_%d' % (59 + i) for i in range(5)}     # his orbs (NT has eight)
 CAST['thr100']['ex'] = {1: ONION_NINJA, 2: ONION_SAGE}    # 012 section 1 = Ninja (red), 2 = Sage (white), checked against retail
 # 012 Cecil: section 0 Dark Knight, section 1 Paladin; NT for100 is the Paladin, for101 the Dark Knight
 CAST['for100']['ex'] = {1: {k: CAST['for100'][k] for k in _FORM_KEYS}}
@@ -995,7 +1035,7 @@ OUTFIT['ele100_3p'] = {'cape': None,
   'package': 'character/p_ele100_3p1c/p_ele100_3p1c.gmpk',
   'rebind': {},
   'tags': {}}
-OUTFIT['fiv100_2p'] = {'cape': {'chain': [], 'parts': [8], 'top': 0.15},
+OUTFIT['fiv100_2p'] = {'cape': {'chain': [], 'parts': [8], 'top': 0.15}, 'cloth': [8], 'loose_from': ('wep16', 'wep17'),
   'double_sided': [13, 14, 15, 16, 17, 18, 19, 20, 21, 24],
   'drop': [22, 23, 25, 202],
   'face': {'keep': [], 'part': 5, 'texture': 27},

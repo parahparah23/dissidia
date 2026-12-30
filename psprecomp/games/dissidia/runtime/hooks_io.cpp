@@ -195,6 +195,7 @@ void scene_file_read(const dissidia::Override& o, int64_t off, uint32_t n, uint8
     if (a < b) std::memcpy(dest + (a - off), it->second.bytes.data() + (a - s0), size_t(b - a));
 }
 
+bool voice_jp_on();
 std::map<std::string, dissidia::NtShots> g_scene_shots;      // fighter code -> NT's intro camera
 void scene_patch(const std::string& code, const std::string& file, bool match) {   // 012's own moveset: the camera rig in it
     AssetPatch p;
@@ -222,6 +223,26 @@ const dissidia::NtShots* dissidia_nt_shots(uint32_t side) {
     for (const std::string& n : dissidia_side_models(rd, side, true)) {
         const std::string code = scene_code(dissidia::normalize_asset_path("obj/" + n + ".gmo"));
         if (const auto it = g_scene_shots.find(code); it != g_scene_shots.end() && scene_fits(code)) return &it->second;
+    }
+    return nullptr;
+}
+/// NT's sounds of a side's fighter, while NT's scenes are on for him; null: none. Not online: there 012's line stays, the other player may have no NT.
+const dissidia::NtSounds* dissidia_nt_sounds(uint32_t side) {
+    uint8_t* rd = dissidia_xmod_rdram();
+    if (!rd || g_scene_match || !dissidia_nt_shots(side)) return nullptr;
+    static std::map<std::string, dissidia::NtSounds> have;      // read when the fighter's scene is first asked for, a few MB each
+    for (const std::string& n : dissidia_side_models(rd, side, true)) {
+        const std::string code = scene_code(dissidia::normalize_asset_path("obj/" + n + ".gmo"));
+        const auto rig = g_scene_rigs.find(code);
+        if (rig == g_scene_rigs.end()) continue;
+        auto it = have.find(code);
+        if (it == have.end()) {
+            if (have.size() >= 4) have.clear();
+            std::ifstream f(std::filesystem::path(rig->second).replace_extension(".sounds"), std::ios::binary);
+            it = have.emplace(code, dissidia::nt_scene_sounds({std::istreambuf_iterator<char>(f), {}}, voice_jp_on() ? 2u : 1u)).first;
+            if (!it->second.cues.empty()) std::fprintf(stderr, "[NTSCENES] %s: %zu NT sounds\n", code.c_str(), it->second.cues.size());
+        }
+        return it->second.cues.empty() ? nullptr : &it->second;
     }
     return nullptr;
 }
@@ -739,11 +760,14 @@ bool merge_ability_adds(const std::string& dir, const std::vector<std::string>& 
 constexpr const char* kLodSides[] = {".lod", ".ex1.lod", ".ex2.lod"};
 
 // NT fighter models that replace a model another mod brings with other animations (Bartz's Dissidia (2008) moves): the NT model with that mod's
-// animations, written to <mods>/.merged_models/ and served ahead of all others. Returns that folder, "" when there is nothing to merge.
+// animations and NT's scene motions, written to <mods>/.merged_models/ and served ahead of all others. Returns that folder, "" when there is nothing to merge.
+// An NT mod whose model is off, or that has only animations: the other mod's model with NT's scene motions. With HD Models: Player Only that one also goes to
+// .merged_models/012/obj, for the other side's fighter.
 // Kept until one of the files changes: a merged model is 8 MB, too much to write at every start of a phone.
 std::string merge_nt_models() {
     namespace fs = std::filesystem;
     if (retail_gate()) return "";
+    dissidia_player_models_register();   // (asked for below, and this runs before the mods are set up)
     const std::string dir = mods_dir(), merged = dir + "/.merged_models";
     std::error_code ec;
     std::vector<std::string> nt, others{dir};
@@ -756,26 +780,36 @@ std::string merge_nt_models() {
             use(dissidia::normalize_asset_path(std::string(sub) + "/" + it->path().filename().u8string()), it->path().u8string());
         ec.clear();
     };
-    if (!nt.empty()) for (const std::string& r : others) {
+    const std::vector<std::string> scenes = scene_roots_off();
+    if (!nt.empty() || !scenes.empty()) for (const std::string& r : others) {
         names(r, "obj", [&](const std::string& n, const std::string& p) { if (r != dir || !off.count(n)) have.emplace(n, p); });
         names(r, "by_crc", [&](const std::string& n, const std::string& p) { have.emplace(n.substr(0, n.find('.')), p); });
     }
-    struct Job { std::string asset, model, donor; };
+    struct Job { std::string asset, model, donor, to, sides; bool scenes; };   // sides: the folder the .scenes, .shots, .share and .sounds are in
     std::vector<Job> jobs;
     std::set<std::string> seen;
-    std::string stamp = "1\n";
-    if (!have.empty()) for (const std::string& r : nt) names(r, "obj", [&](const std::string& n, const std::string& p) {
-        if (n.size() < 4 || n.compare(n.size() - 4, 4, ".gmo") != 0 || !seen.insert(n).second) return;
+    std::string stamp = "3\n";
+    auto look = [&](const std::string& r, const std::string& sides, const std::string& to, bool scenes_only) { names(r, "obj", [&](const std::string& n, const std::string& p) {
+        if (n.size() < 4 || n.compare(n.size() - 4, 4, ".gmo") != 0 || !seen.insert(to + n).second) return;
         char hex[32];
         std::snprintf(hex, sizeof hex, "by_crc/%08x", dissidia::package_crc(n));
         auto o = have.find(n);
         if (o == have.end()) o = have.find(hex);
         if (o == have.end()) return;
-        jobs.push_back({n, p, o->second});
-    });
-    std::sort(jobs.begin(), jobs.end(), [](const Job& a, const Job& b) { return a.asset < b.asset; });
+        jobs.push_back({n, p, o->second, to, sides, scenes_only});
+    }); };
+    auto mod_of = [](const std::string& r) { return r.substr(0, r.find_last_of('/')); };
+    if (!have.empty()) {
+        for (const std::string& r : nt) look(r, r + "/obj", "", false);
+        for (const std::string& r : scenes) look(r, mod_of(r) + "/install/obj", "", true);
+        if (dissidia_player_models_on()) for (const std::string& r : nt) if (is_dir(mod_of(r) + "/scenes/obj")) look(mod_of(r) + "/scenes", "", "012/", true);
+    }
+    std::sort(jobs.begin(), jobs.end(), [](const Job& a, const Job& b) { return a.to + a.asset < b.to + b.asset; });
+    constexpr const char* kSceneSides[] = {".scenes", ".shots", ".share", ".sounds"};
     for (const Job& j : jobs) {
         std::vector<std::string> files{j.model, j.donor, j.model.substr(0, j.model.size() - 4) + ".face"};
+        if (!j.sides.empty()) for (const char* side : kSceneSides) files.push_back(j.sides + "/p_" + scene_code(j.asset) + side);
+        stamp += j.to;
         for (const char* side : kLodSides) files.push_back(j.model.substr(0, j.model.size() - 4) + side);
         for (const std::string& f : files) {
             struct stat st{};   // (zeros: no such side file)
@@ -792,23 +826,26 @@ std::string merge_nt_models() {
     };
     if (rd(merged + "/.stamp", &was) && std::string(was.begin(), was.end()) == stamp) return merged;
     fs::remove_all(merged, ec);
-    fs::create_directories(merged + "/obj", ec);
+    for (const char* sub : {"/obj", "/012/obj"}) fs::create_directories(merged + sub, ec);
     for (const Job& j : jobs) {
         std::vector<uint8_t> model, donor;
         std::string why;
         if (!rd(j.model, &model) || !rd(j.donor, &donor)) continue;
-        const std::vector<uint8_t> out = dissidia::model_with_anims(model, donor, &why);
+        const std::vector<uint8_t> out = j.scenes ? dissidia::model_with_scenes(donor, model, &why) : dissidia::model_with_anims(model, donor, &why);
         if (out.empty()) { if (!why.empty()) std::fprintf(stderr, "[MERGE] %s: the NT model keeps its own animations, %s has %s\n", j.asset.c_str(), j.donor.c_str(), why.c_str()); continue; }
-        const std::string to = merged + "/" + j.asset;
+        const std::string to = merged + "/" + j.to + j.asset;
         std::ofstream o(to, std::ios::binary | std::ios::trunc);
         o.write(reinterpret_cast<const char*>(out.data()), (std::streamsize)out.size());
         o.close();
         if (!o) { std::fprintf(stderr, "[MERGE] cannot write %s: %s keeps the NT model's own animations\n", to.c_str(), j.asset.c_str()); fs::remove_all(merged, ec); return ""; }
         auto copy_side = [&](const char* side) { fs::copy_file(j.model.substr(0, j.model.size() - 4) + side, to.substr(0, to.size() - 4) + side, ec); };   // looked for next to the model
-        copy_side(".face");
-        for (const char* side : kLodSides) copy_side(side);
+        if (!j.scenes) { copy_side(".face"); for (const char* side : kLodSides) copy_side(side); }
+        if (!j.sides.empty()) for (const char* side : kSceneSides) {
+            const std::string f = "/p_" + scene_code(j.asset) + side;
+            fs::copy_file(j.sides + f, merged + "/obj" + f, fs::copy_options::overwrite_existing, ec);
+        }
         ec.clear();
-        std::fprintf(stderr, "[MERGE] %s: NT model with the animations of %s (%zu B)\n", j.asset.c_str(), j.donor.c_str(), out.size());
+        std::fprintf(stderr, j.scenes ? "[MERGE] %s%s: %s with NT's scenes (%zu B)\n" : "[MERGE] %s%s: NT model with the animations of %s (%zu B)\n", j.to.c_str(), j.asset.c_str(), j.donor.c_str(), out.size());
     }
     std::ofstream(merged + "/.stamp", std::ios::binary) << stamp;
     return merged;
@@ -989,28 +1026,29 @@ void ensure_built(const std::string& host_info_path) {
     const std::vector<std::string> scenes_off = scene_roots_off();
     if (scenes_on) rest.insert(rest.end(), scenes_off.begin(), scenes_off.end());   // last: any mod's model of the fighter goes first
     {
-        static bool reg = false;
-        if (!reg) { reg = true; dissidia_player_models_register(); }
+        dissidia_player_models_register();
         if (dissidia_player_models_on()) g_mods.set_keep_retail(dissidia::is_fighter_model_asset);
     }
     // HD Models: Player Only: what the other side's fighter gets in place of the retail entry, served right behind the real package
-    struct Own { std::string asset, file; uint64_t start; uint32_t size; };
+    struct Own { std::string asset, file; uint64_t start; uint32_t size; bool merged; };   // merged: behind a model of .merged_models
     std::vector<Own> owns;
     const uint64_t pkg_end = ((uint64_t)pst.st_size + dissidia::kSectorSize - 1) / dissidia::kSectorSize * dissidia::kSectorSize + (tail_size + dissidia::kSectorSize - 1) / dissidia::kSectorSize * dissidia::kSectorSize;
     uint64_t owns_end = pkg_end;
-    if (!retail_gate() && dissidia_player_models_on())   // (also with the scenes off: an online match can ask for them)
-        for (const std::string& r : extra) {
-            if (!nt_root(r) || mod_json_animations_only(r.substr(0, r.size() - 7) + "mod.json")) continue;
+    if (!retail_gate() && dissidia_player_models_on()) {   // (also with the scenes off: an online match can ask for them)
+        auto own = [&](const std::string& from, bool merged) {
             std::error_code ec;
-            const std::string from = r.substr(0, r.size() - 7) + "scenes/obj";
             for (auto it = std::filesystem::directory_iterator(from, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
                 const std::string n = it->path().filename().u8string();
                 struct stat st{};
                 if (::stat((from + "/" + n).c_str(), &st) != 0 || st.st_size <= 0 || st.st_size > (64 << 20)) continue;
-                owns.push_back({dissidia::normalize_asset_path("obj/" + n), from + "/" + n, owns_end, (uint32_t)st.st_size});
+                owns.push_back({dissidia::normalize_asset_path("obj/" + n), from + "/" + n, owns_end, (uint32_t)st.st_size, merged});
                 owns_end += ((uint64_t)st.st_size + dissidia::kSectorSize - 1) / dissidia::kSectorSize * dissidia::kSectorSize;
             }
-        }
+        };
+        for (const std::string& r : extra)
+            if (nt_root(r) && !mod_json_animations_only(r.substr(0, r.size() - 7) + "mod.json")) own(r.substr(0, r.size() - 7) + "scenes/obj", false);
+        if (const std::string& m = dissidia_nt_merged_dir(); !m.empty()) own(m + "/012/obj", true);
+    }
     psp_startup_mark("mods: NT models checked");
     // A model over the staging budget would be read past its heap into the effect pool behind it (19.5 MB Gabranth: no effects for the rest of
     // the session). The request raises the budget where the layout still can.
@@ -1037,7 +1075,8 @@ void ensure_built(const std::string& host_info_path) {
         for (auto& o : ovs) if (o.file.find("/scenes/obj/") != std::string::npos) o.has_retail = false;   // the mod is off: this is the original look already
         for (const Own& w : owns)
             for (auto& o : ovs)
-                if (o.has_retail && o.asset == w.asset && nt_root(o.file.substr(0, o.file.size() - w.asset.size() - 1)) && g_mods.add_region(w.start, w.file, w.size, w.asset)) {
+                if (o.has_retail && o.asset == w.asset && w.merged == (o.file.find("/.merged_models/") != std::string::npos)
+                    && (w.merged || nt_root(o.file.substr(0, o.file.size() - w.asset.size() - 1))) && g_mods.add_region(w.start, w.file, w.size, w.asset)) {
                     o.retail.sector = (uint32_t)(w.start / dissidia::kSectorSize);
                     o.retail.size_flags = (o.retail.flags() << 28) | w.size;
                     g_scene_retail.insert(w.asset);

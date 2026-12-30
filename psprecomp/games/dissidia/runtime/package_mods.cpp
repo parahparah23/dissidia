@@ -368,10 +368,10 @@ bool PackageMods::build(const std::vector<uint8_t>& original_index, uint64_t pac
                  std::to_string(old_size) + " B" + (ov.relocated ? ", relocated" : "") + ")");
         } else {
             // read from disk by the runtime, never asked for by the game: the live-lighting pictures
-            // (psp_fx_shader.cpp), the mouth shapes (.face), NT scenes' camera (.scenes, .shots, .share) and far stand-ins (.lod) next to a model (hooks_io.cpp). As
+            // (psp_fx_shader.cpp), the mouth shapes (.face), NT scenes' camera (.scenes, .shots, .share) and sounds (.sounds) and far stand-ins (.lod) next to a model (hooks_io.cpp). As
             // NEW entries they would waste index slots and virtual sectors.
             auto ends = [&](const char* x) { const size_t n = std::strlen(x); return norm.size() > n && norm.compare(norm.size() - n, n, x) == 0; };
-            if (!lazy_old() && (norm.compare(0, 11, "fx_shaders/") == 0 || ends(".face") || ends(".lod") || ends(".scenes") || ends(".shots") || ends(".share"))) continue;
+            if (!lazy_old() && (norm.compare(0, 11, "fx_shaders/") == 0 || ends(".face") || ends(".lod") || ends(".scenes") || ends(".shots") || ends(".sounds") || ends(".share"))) continue;
             if ((next_virtual + need) * kSectorSize > 0xFFFFF800ull) {
                 note("[MODS] skip (virtual PACKAGE.BIN past 4 GiB, the game cannot address it): " + rel);
                 continue;

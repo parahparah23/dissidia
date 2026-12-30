@@ -97,6 +97,7 @@ class Copy:
         peers = env.get('PSPRECOMP_ADHOC_PEERS', '')
         if netmode == 'lan' and peers and all(q.startswith('127.') for q in peers.split(',')):
             env.setdefault('PSPRECOMP_ADHOC_TEST_LOCAL', '1')   # every copy runs here: the desktop and the server, testing at the same time on the same ports, joined each other's rooms (28 Dec)
+        env.setdefault('PSPRECOMP_RUMBLE', '0')   # the user's controller is on this computer (a check of the vibration sets its own level)
         env.setdefault('PSPRECOMP_AUTO_DESYNC', '0')   # a test copy's desync log never goes to the report service (each one was a Gotify on the user's phone)
         if os.path.exists(self.log):
             os.remove(self.log)

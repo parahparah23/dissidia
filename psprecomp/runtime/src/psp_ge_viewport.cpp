@@ -73,6 +73,11 @@ void ge_fov_use_projection(bool on) { g_fov_proj.store(on); }
 // every perspective projection has its focal scales multiplied by k (1 = off), on top of the offset.
 static std::atomic<float> g_fov_k{1.0f};
 void ge_set_fov_scale(float k) { g_fov_k.store(std::clamp(k, 0.2f, 5.0f)); }
+float ge_fov_scale() { return g_fov_k.load(); }
+// The render thread is up to a frame behind: each list is drawn with the zoom of its own frame (render_queue_enqueue), else a changing zoom jumps back
+// and forth between the pictures. 0: no queue, the zoom of now.
+static std::atomic<float> g_fov_list_k{0.0f};
+void ge_fov_list_scale(float k) { g_fov_list_k.store(k); }
 // A game module that applies the offset itself (Dissidia: the camera object's fov field) names the focal scale of the
 // game's own projection (base) and the one it wrote (now): the game builds other projections (effect / billboard
 // passes) from its own copy of the retail fov; those carry the base focal scale and are rescaled here to the module's
@@ -91,7 +96,7 @@ void ge_apply_fov(float* p) {
         }
     }
     {
-        const float k = g_fov_k.load();
+        const float own = g_fov_list_k.load(), k = own > 0.0f ? own : g_fov_k.load();
         if (k != 1.0f && (p[11] < -0.5f && p[11] > -1.5f) && p[15] == 0.0f && p[5] > 1e-3f && p[0] > 1e-3f) { p[0] *= k; p[5] *= k; }
     }
     const int off = ge_fov_offset();

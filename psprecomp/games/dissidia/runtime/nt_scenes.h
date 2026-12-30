@@ -6,6 +6,7 @@
 #pragma once
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -28,11 +29,39 @@ struct NtShots {
     std::vector<Feather> feathers;                              // in the intro, by time: a feather falls from the bone (Ultimecia, Sephiroth)
     struct Part { uint32_t script; float tick; uint32_t bone, shown; };
     std::vector<Part> parts;                                    // parts NT draws other than 012 (Gabranth's joined swords), by script and time
+    struct Cut { uint32_t script; float tick; };
+    std::vector<Cut> cuts;                                      // where the pose jumps in any of the four scenes (camera cuts), by script and time
+    std::vector<uint32_t> held;                                 // the bones that follow the motion in the scenes, not the game's springs (capes hung as cloth, drape.py)
+    /// The pose jumped since the last call, at motion time `was` of script `was_script`: a scene began, a cut came, or its motion went back to a cut to loop.
+    bool jumped(uint32_t was_script, float was, uint32_t script, float ticks) const {
+        if (script != was_script) return true;
+        for (const Cut& c : cuts) if (c.script == script && c.tick <= ticks && c.tick > (ticks < was ? ticks - 4.f : was)) return true;
+        return false;
+    }
     /// The place at a motion time in ticks (1/60 s). False: none for this script.
     bool at(uint32_t script, float ticks, Frame* out) const;
+    /// NT shows none of the weapons 012 has here. False: one, or 012's own choice is left.
+    bool no_parts(uint32_t script, float ticks) const {
+        std::map<uint32_t, bool> on;
+        for (const Part& p : parts) if (p.script == script && p.tick <= ticks) on[p.bone] = p.shown != 0;
+        for (const auto& p : on) if (p.second) return false;
+        return !on.empty();
+    }
 };
 NtShots nt_scene_shots(const std::string& path);   // empty: no such file, or a damaged one
 NtShots nt_scene_shots(const std::vector<uint8_t>& bytes);
+
+/// NT's voices and sound effects of the scenes (p_<code>.sounds next to the model, tools/ntmod/sound.py), and the words of each script's line.
+struct NtSounds {
+    struct Cue { uint32_t script, clip, language, voice; float tick, volume; };   // tick: motion time, 1/60 s
+    std::vector<Cue> cues;
+    std::vector<std::shared_ptr<const std::vector<int16_t>>> clips;               // mono, 44.1 kHz; null: only for the other language
+    std::map<uint32_t, std::u16string> lines;
+    bool has(uint32_t script) const { for (const Cue& c : cues) if (c.script == script) return true; return false; }
+    bool speaks(uint32_t script) const { for (const Cue& c : cues) if (c.script == script && c.voice) return true; return false; }
+};
+/// With the speech of one language (1 English, 2 Japanese). Empty: no such file, or a damaged one.
+NtSounds nt_scene_sounds(const std::vector<uint8_t>& bytes, uint32_t language);
 
 /// How long the game's flow is held for the rest of NT's intro: 012 leaves the pose after 158 ticks. 0: not.
 constexpr float kHoldFrom = 140.f, kIntroEnd = 158.f;

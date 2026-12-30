@@ -104,7 +104,10 @@ bool served_retail(uint8_t* rd, const std::string& s) {   // model s gets its re
 
 }  // namespace
 
-void dissidia_player_models_register() {
+void dissidia_player_models_register() {   // once; later calls do nothing
+    static bool done = false;
+    if (done) return;
+    done = true;
     psp_settings_add_mod_option(kOpt);
     const char* e = ENV_HOT("PSPRECOMP_PLAYER_ONLY_MODELS");
     g_on = e && e[0] ? e[0] != '0' : psp_mod_option_on(kOpt);

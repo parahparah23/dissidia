@@ -296,6 +296,9 @@ void viewer_note_frame() {   // game thread, every frame
     else if (hide_ms && n != last) viewer_note_draw(n);                                    // (someone left while it is up: the number follows)
     last = n;
 }
+}  // namespace
+bool dissidia_nt_quiet(uint32_t actor);   // camera.cpp: NT's sounds are heard for this fighter's scene
+namespace {
 FuncPtr g_orig_snd = nullptr, g_orig_af[3] = {nullptr, nullptr, nullptr}, g_orig_voice_slot = nullptr, g_orig_bgm_start = nullptr, g_orig_bgm_fade = nullptr;
 struct SndReq { uint8_t kind; uint32_t actor, cue; };   // kind: 1 SE, 2 voice, 3 BGM start, 4 BGM stop
 SndReq g_snds[48]; std::atomic<int> g_nsnd{0}; uint32_t g_snd_actor = 0, g_step_actor = 0; int g_snd_depth = 0;
@@ -309,6 +312,7 @@ void snd_hook(uint8_t* rdram, recomp_context* ctx) {
         const uint32_t cat = uint32_t(ctx->r[6]), cue = uint32_t(ctx->r[5]);
         if ((cat == 1 || cat == 2) && cue) { const uint32_t who = g_snd_depth > 0 ? g_snd_actor : g_step_actor; snd_queue(uint8_t(cat), who, cue); if (audio_test()) std::fprintf(stderr, "[SPECAUDIO] request a0=%u cue=%u cat=%u actor=%08X ra=%08X\n", uint32_t(ctx->r[4]), cue, cat, who, uint32_t(ctx->r[31])); }
     }
+    if (g_snd_depth > 0 && dissidia_nt_quiet(g_snd_actor)) { ctx->r[2] = 0; return; }   // (0: as with the game's sounds off)
     g_orig_snd(rdram, ctx);
 }
 template <int I> void actor_first_hook(uint8_t* rdram, recomp_context* ctx) { const uint32_t a = uint32_t(ctx->r[4]); const uint32_t sa = g_snd_actor; g_snd_actor = a; g_snd_depth++; g_orig_af[I](rdram, ctx); g_snd_depth--; g_snd_actor = sa; }   // (actor is the first argument)

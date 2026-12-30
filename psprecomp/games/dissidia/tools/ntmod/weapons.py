@@ -10,7 +10,7 @@ import re
 
 import numpy as np
 
-from .mesh import Mesh, to_world
+from .mesh import Mesh, from_world, to_world
 
 
 # ---------------------------------------------------------------- the rig's slots
@@ -200,13 +200,36 @@ class Slots:
         P = self.old(s)
         return (np.c_[P, np.ones(len(P))] @ np.linalg.inv(M).T)[:, :3]
 
+    def rigid(self, s):
+        """the vertices of slot s that go with its bone: not the tassel, which hangs as retail's does and so lies turned against NT's"""
+        hand = hand_bone(self.new[s].weights)
+        return np.array([w.get(hand, 0) > 0.5 for w in self.new[s].weights])
+
     def placed(self, s):
         """how the NT model in slot s lies on its bone -> (turn, shift): a point p of the model (NT's axes) is at turn @ p * scale + shift"""
-        M = np.linalg.inv(self.M(hand_bone(self.new[s].weights)))
-        co = self.model[s].co
-        X = np.linalg.lstsq(np.c_[co, np.ones(len(co))], (np.c_[self.new[s].co, np.ones(len(co))] @ M.T)[:, :3], rcond=None)[0]
+        M, on = np.linalg.inv(self.M(hand_bone(self.new[s].weights))), self.rigid(s)
+        co = self.model[s].co[on]
+        X = np.linalg.lstsq(np.c_[co, np.ones(len(co))], (np.c_[self.new[s].co[on], np.ones(len(co))] @ M.T)[:, :3], rcond=None)[0]
         u, _, v = np.linalg.svd(X[:3].T)
         return u @ np.diag([1, 1, np.sign(np.linalg.det(u @ v))]) @ v @ to_world(np.eye(3)).T, X[3]
+
+    def long(self, s):
+        """the two ends of the NT model in slot s, along its longest side (NT's axes)"""
+        co = from_world(self.model[s].co[self.rigid(s)])
+        mid = co.mean(0)
+        u = np.linalg.svd(co - mid, full_matrices=False)[2][0]
+        d = (co - mid) @ u
+        return mid + d.min() * u, mid + d.max() * u
+
+    def surface(self, s, n=40000):
+        """points all over the NT model in slot s (NT's axes): a shaft has corners at its ends only"""
+        tri = np.asarray(self.model[s].tri)
+        q = from_world(self.model[s].co)[tri[self.rigid(s)[tri].all(1)]]
+        size = np.linalg.norm(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), axis=1)
+        rng = np.random.default_rng(0)
+        k, u = rng.choice(len(q), n, p=size / size.sum()), rng.random((n, 2))
+        u = np.where(u.sum(1, keepdims=True) > 1, 1 - u, u)
+        return q[k, 0] + u[:, :1] * (q[k, 1] - q[k, 0]) + u[:, 1:] * (q[k, 2] - q[k, 0])
 
     def _held(self, s, bone):
         """the longest piece in s onto `bone` (the shaft in the hand; the plume stays on the bone 012 dangles it from)"""
@@ -282,7 +305,7 @@ class Slots:
             h = self.hand(slot)
             Q = (np.c_[m.co, np.ones(len(m.co))] @ np.linalg.inv(self.M(h)).T)[:, :3]
             self.put(slot, m, Q, h)
-            self.model[slot] = item.copy()
+            self.model[slot] = m.copy()
             self.model[slot].co = item.co[used]
         if hilt is None:
             return part(s, np.ones(len(item.tri), bool))
@@ -344,6 +367,17 @@ class Slots:
             for g in self.ch.mesh_geometry(self.slots[s][0], mi):
                 T.append(np.asarray(g['tris'], int).reshape(-1, 3) + n); n += len(g['positions'])
         return np.concatenate(T)
+
+    def retail(self, s):
+        """retail's own weapon again in slot s, its picture in the lower half of the NT weapon's sheet (build._beside)"""
+        pi, P, w = self.slots[s]
+        uv = np.concatenate([np.asarray(g['uvs'], float)[np.asarray(g['tris'], int).reshape(-1, 3)]
+                             for mi in range(len(self.ch.parts[pi].meshes)) for g in self.ch.mesh_geometry(pi, mi)])
+        uv[..., 0] -= np.floor(uv[..., 0].min() + 0.01)            # (Vaan's lie two whole pictures to the right)
+        assert uv[..., 1].min() > -0.01 and uv[..., 1].max() < 1.01, '%s tiles its picture (V %.2f..%.2f)' % (s, uv[..., 1].min(), uv[..., 1].max())
+        uv = np.stack([uv[..., 0], 0.5 - uv[..., 1] / 2], -1)      # (Mesh: v up)
+        img = next(m.images[0] for m in self.new.values())
+        self.new[s] = Mesh(P, self.tris(s), uv, None, w, None, [img], [True])
 
     def like(self, src, dst, log=print):
         """the mesh put in src into dst, moved as retail's dst piece lies from retail's src piece (the same weapon the same way

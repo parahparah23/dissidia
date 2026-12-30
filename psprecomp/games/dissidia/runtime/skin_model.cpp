@@ -184,7 +184,8 @@ bool skin_aura_check(const std::vector<uint8_t>& b) {   // u32 version, u32 coun
     return b.size() >= 8 && u32(b, 4) >= 1 && u32(b, 4) <= 8 && b.size() == 8 + size_t(u32(b, 4)) * 80;
 }
 
-bool skin_model_check(const Bytes& gmo, std::string* why) {
+bool skin_model_check(const Bytes& gmo, std::string* why, size_t max) {
+    if (gmo.size() > max) return fail(why, "larger than " + std::to_string(max >> 20) + " MB");
     Chunk f;
     if (!parse_file(gmo, &f, why)) return false;
     const auto models = f.all(MODEL);
@@ -418,7 +419,7 @@ Chunk block_named(uint16_t type, std::string name) {
 }
 }  // namespace
 
-bool skin_model_hits(Bytes* gmo, const Bytes& retail, const std::vector<int>& bones, std::string* why) {
+bool skin_model_hits(Bytes* gmo, const Bytes& retail, const std::vector<int>& bones, std::string* why, size_t max) {
     Chunk a, b;
     if (!parse_file(*gmo, &a, why) || !parse_file(retail, &b, why)) return false;
     Chunk* ma = motion_model(&a);
@@ -546,14 +547,14 @@ bool skin_model_hits(Bytes* gmo, const Bytes& retail, const std::vector<int>& bo
     }
     Bytes out(gmo->begin(), gmo->begin() + 16);
     write(a, &out);
-    if (out.size() > kMaxBytes) return fail(why, "larger than 3 MB");
+    if (out.size() > max) return fail(why, "larger than " + std::to_string(max >> 20) + " MB");
     *gmo = std::move(out);
     return true;
 }
 
 bool skin_model_same_hits(const Bytes& gmo, const Bytes& retail, const std::vector<int>& bones) {
     Bytes b = gmo;
-    return skin_model_hits(&b, retail, bones, nullptr) && b == gmo;
+    return skin_model_hits(&b, retail, bones, nullptr, kMaxFile) && b == gmo;   // (its size is skin_model_check's matter)
 }
 
 std::vector<int> skin_hit_bones(const Bytes& objx, const Bytes& retail) {

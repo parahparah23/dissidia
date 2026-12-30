@@ -2800,3 +2800,12 @@ nt_feathers_do:game	camera.cpp:1044	TRANSIENT	buffer for the game's feathers dur
 nt_near_plane:game	camera.cpp:1011	VIEW	012's own near plane while NT's nearer one is in (camera manager +0xC4, picture only)
 summon_cards_step:was	tagteam.cpp:7937	DIAG	last summon player state, for the [SUMCARD] log line
 tick_hook:fgen	tagteam.cpp:7379	DIAG	KOLIST test aid: battle the fired list belongs to; compared as a generation stamp only
+g_orig_caption	camera.cpp:1323	CONST	Original function pointer, set at install.
+g_orig_finish_line	camera.cpp:1323	CONST	Original function pointer, set at install.
+g_orig_line	camera.cpp:1323	CONST	Original function pointer, set at install.
+g_orig_fx	camera.cpp:1168	CONST	Original function pointer, set at install.
+g_orig_springs	camera.cpp:1107	CONST	Original function pointer, set at install.
+g_orig_summon	camera.cpp:1184	CONST	Original function pointer, set at install.
+g_nt_fov	camera.cpp:603	VIEW	fov an NT scene wants of this camera update; cleared at each update, only scales the projection
+g_nts	camera.cpp:1267	VIEW	how far the sounds of an NT scene have been played, offline only (nt_sounds_of is null online); host sound only
+nt_parts:was	camera.cpp:1145	DIAG	last parts list printed by PSPRECOMP_NT_SCENES_LOG

@@ -112,7 +112,7 @@ CLOUD = {
     'tags': {},
     'rebind': {},
     'cape': None,
-    'scene_rides': {'shldarmor': 'chest'},      # NT's pauldron stays on the chest; on 012's collarbone it swung into his face
+    'scene_rides': {'shldarmor': ('chest', 'l_uparm', 'bone_300')},   # NT's pauldron goes half with the chest, half with the upper arm; on 012's collarbone it swung into his face
     'mod': {'folder': 'cloud-nt', 'code': 'sev100', 'display': 'Cloud: Dissidia NT model',
             'models': ['obj/p_sev100_1p.gmo', 'obj/p_sev100_1p_a.gmo', 'obj/p_sev100_1p_w.gmo', 'obj/p_sev100_2p.gmo',
                        'obj/p_sev100_2p_a.gmo', 'obj/p_sev100_3p.gmo', 'obj/p_sev100_3p_a.gmo']},
@@ -120,9 +120,10 @@ CLOUD = {
     'tex': 4096,
     'skin': 'nt',
     'weapons': {
-        'items': {'sword': 'item/w_sev100_00.gmpk'},
-        'slots': [('fit', 'wep0', 'sword')],   # wep1 is his EX sword (Ultima Weapon): NT has none, retail's stays
-        'keep': {'2p': ('wep0',)},             # Advent Children: retail's own swords (NT has only the Buster Sword)
+        'items': {'sword': 'item/w_sev100_00.gmpk', 'ultima': 'item/w_sev100_00_3p1c.gmpk'},   # wep1: his EX sword
+        'slots': [('fit', 'wep0', 'sword'), ('fit', 'wep1', 'ultima')],
+        'one_sheet': True,
+        'costumes': {'2p': {'items': {'sword': 'item/w_sev100_00_ex2p1c.gmpk', 'ultima': 'item/w_sev100_00_ex2p1c.gmpk'}}},   # Advent Children: the fusion swords
     },
 }
 SQUALL = {
@@ -421,7 +422,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         _thumbs_to_retail(gco, src.weights, rig_bytes, gmo_pos, log, skip=fitted)
     src.co = to_world(gco)
     used = set().union(*gw)
-    F.joints(gco, src.weights, lambda n: gmo_pos[n], lambda *b: all(x in used for x in b), hard=recipe.get('hard_wrist', False))
+    F.joints(gco, src.weights, lambda n: gmo_pos[n], lambda *b: all(x in used for x in b), hard=recipe.get('hard_wrist', False), tri=src.tri)
     if recipe.get('shoulders'):
         rco, rw = _retail_body(rig_bytes)
         log('shoulders: %d vertices as retail skins them' % sum(F.shoulders(gco, src.weights, lambda n: gmo_pos[n], q, rco, rw) for q in 'lr'))
@@ -430,6 +431,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         _loose_weights(src, gco, sw0, set(canon), rig_bytes, gmo_pos, log, fixed=fixed, near_face=near_face, cloth=cloth,
                        anchor=_anchors(sw0, set(canon), parent_of, canon),
                        anchor_parts=recipe.get('anchor'), loose_from=recipe.get('loose_from', ()), smooth=recipe.get('cloth_smooth') or 4,
+                       swing=np.isin(src.attrs['part'], list(recipe.get('swing') or ())),
                        chain=recipe.get('chain', True) and not os.environ.get('NTMOD_NO_CHAIN'))
     if recipe.get('bone_map'):
         _bone_map(gco, src.weights, sw0, recipe['bone_map'], parent_of, gmo_pos, log)
@@ -509,6 +511,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         layers.settle(ch, from_world(np.asarray(src.co, float)), np.asarray(src.tri), src.weights, contacts,
                       still | hold, swings, log)
     weld(from_world(np.asarray(src.co, float)), np.asarray(src.tri), src.weights, still, hold, log)
+    _tuck(from_world(np.asarray(src.co, float)), np.asarray(src.tri), src.weights, np.asarray(gmo_pos['neck'], float), np.asarray(gmo_pos['head'], float), log)
     for k, on in (recipe.get('ride') or {}).items():        # again: what they ride on changed (the Ninja's fringe floated off)
         _ride(src.co, src.tri, src.weights, src.attrs['part'], k, on, log)
     if os.environ.get('NTMOD_FIT_DUMP'):  # debug: the finished weights beside the dump above
@@ -517,7 +520,71 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     _eyelid_material(src)
     # NT draws them twice itself (Garland's body), or two outfit sets share them (`extra` 2 and 3: the Emperor, Gabranth)
     log('repeated triangles left out: %d of %d' % (src.drop_repeats(solid), len(solid)))
+    if recipe.get('covered'):
+        _covered(src, recipe['covered'], log)
+    if recipe.get('plug'):
+        _plug(src, recipe['plug'], log)
     return src, lid_pics, strip, {'gain': gain.tolist() if has_hair else None, 'grip': grip_rig}
+
+
+def _covered(m, spec, log):
+    """skin that clothes always cover, and that came through them in a crouch, is not drawn. spec: {part: (bone, height)}:
+    the part's triangles above that height in the bind pose with the bone in every corner"""
+    y = from_world(m.co)[:, 1]
+    gone = np.zeros(len(m.tri), bool)
+    for part, (bone, low) in spec.items():
+        k = (m.attrs['part'] == part) & (y > low) & np.array([bone in w for w in m.weights])
+        gone |= k[m.tri].all(1)
+    m.tri, m.uv, m.mat = m.tri[~gone], m.uv[~gone], m.mat[~gone]
+    log('covered skin: %d triangles not drawn' % gone.sum())
+
+
+def _plug(m, spec, log):
+    """lids on open rims: NT's armour is hollow shells pushed into each other, a raised arm pulls them apart, and the game
+    draws no inner faces, so one saw through the body. spec: [(part, height of the rim's middle in the bind pose)]"""
+    co, part = from_world(m.co), np.asarray(m.attrs['part'])
+    _, inv = np.unique(np.round(co * 2e4).astype(np.int64), axis=0, return_inverse=True)
+    inv = inv.ravel()
+    tri, uv, mat, new = [], [], [], []
+    for p, height in spec:
+        ts = np.flatnonzero(part[m.tri[:, 0]] == p)
+        edge = {}                                            # (from, to) places -> (triangle, corner)
+        for t in ts:
+            a = inv[m.tri[t]]
+            for k in range(3):
+                edge[a[k], a[(k + 1) % 3]] = (t, k)
+        rim = {a: (b, at) for (a, b), at in edge.items() if (b, a) not in edge}
+        n = 0
+        while rim:
+            a, (b, at) = rim.popitem()
+            loop = [at]
+            while b in rim:
+                b, at = rim.pop(b)
+                loop.append(at)
+            c = np.array([m.tri[t, k] for t, k in loop])
+            if b != a or len(c) < 8 or abs(co[c, 1].mean() - height) > 0.03 or np.linalg.norm(np.ptp(co[c], axis=0)) < 0.3:
+                continue
+            w = {}
+            for i in c:
+                for bone, x in m.weights[i].items():
+                    w[bone] = w.get(bone, 0) + x
+            w = dict(sorted(w.items(), key=lambda q: -q[1])[:4])
+            mid = len(m.co) + len(new)
+            new.append((m.co[c].mean(0), {bone: x / sum(w.values()) for bone, x in w.items()}, c[0]))
+            pic = m.images[0]
+            q = np.array([m.uv[t, k] for t, k in loop])
+            at = np.clip(np.c_[1 - q[:, 1], q[:, 0]] * pic.shape[:2], 0, np.array(pic.shape[:2]) - 1).astype(int)
+            dark = q[pic[at[:, 0], at[:, 1], :3].astype(int).sum(1).argmin()]     # the rim's darkest colour, all over: as shadow
+            for t, k in loop:                                # the surface goes on over the rim: the same way round
+                tri.append((m.tri[t, (k + 1) % 3], m.tri[t, k], mid)); uv.append((dark, dark, dark)); mat.append(m.mat[t])
+            n += 1
+        if n != 1:
+            raise ValueError('plug: %d open rims of part %d at height %.2f' % (n, p, height))
+    m.co = np.concatenate([m.co, [q[0] for q in new]])
+    m.weights = list(m.weights) + [q[1] for q in new]
+    m.attrs = {k: np.concatenate([v, v[[q[2] for q in new]]]) for k, v in m.attrs.items()}
+    m.tri, m.uv, m.mat = np.concatenate([m.tri, tri]), np.concatenate([m.uv, uv]), np.concatenate([m.mat, mat])
+    log('plug: %d rims closed with %d triangles' % (len(new), len(tri)))
 
 
 def _islands(tri, n):
@@ -857,7 +924,8 @@ def _strand(co, W, sw0, part, sp, rig_bytes, gmo_pos, log):
     bones by its distance along it, each fading into the next; the first `top` of the length fades from `host`. Firion's
     ponytail stood out behind him with its end past the chain's reach (rigid with the head); Zidane's tail changed bone in
     one step at each joint. `nt`: the NT bones that swing it, when the parts hold more than the strand (Tifa's hair and its band:
-    one part with her scalp, one with her sleeves). co: GMO space, changed in place"""
+    one part with her scalp, one with her sleeves). `soft`: laid with its middle on the chain, each bend spread this far (m) to both
+    sides of its joint: Zidane's tail lay 5 cm under it with bends from bone to bone, a dent at every joint. co: GMO space, changed in place"""
     from .weapons import rig_parts
     ch, top, host = sp['chain'], sp.get('top', 0.2), sp.get('host', 'head')
     sel = np.flatnonzero(np.isin(part, np.atleast_1d(sp['part'])))
@@ -883,17 +951,30 @@ def _strand(co, W, sw0, part, sp, rig_bytes, gmo_pos, log):
         a = (f * ang)[:, None]; v = co[sel] - piv              # (Rodrigues, the angle growing over the top)
         co[sel] = piv + v * np.cos(a) + np.cross(ax, v) * np.sin(a) + ax * (v @ ax)[:, None] * (1 - np.cos(a))
     at = np.r_[0, np.cumsum([np.linalg.norm(b - a) for a, b in zip(J, J[1:])])]   # the joints, along the chain
-    mid = (at[:-1] + at[1:]) / 2
+    if sp.get('soft'):
+        beside = (co[sel] - J[0]) - ((co[sel] - J[0]) @ w_)[:, None] * w_
+        co[sel] -= f[:, None] * np.median(beside[f == 1], axis=0)
+        each = _bends(d, at, sp['soft'])
+    else:
+        mid = (at[:-1] + at[1:]) / 2
+        each = np.stack([np.interp(d, mid, y) for y in np.eye(len(ch))], 1)
     n = 0
-    for i, x, g in zip(sel, d, f):
+    for i, y_, g in zip(sel, each, f):
         if g <= 0:
             continue
-        w = {b: float(y) for b, y in zip(ch, [np.interp(x, mid, np.eye(len(ch))[k]) for k in range(len(ch))])}
+        w = {b: float(y) for b, y in zip(ch, y_)}
         w = {b: y * float(g) for b, y in w.items() if y * g > 1e-4}
         w[host] = w.get(host, 0.0) + 1 - float(g)
         W[i] = {b: y for b, y in w.items() if y > 1e-4}
         n += 1
     log('hang: parts %s, %d of %d vertices along %s, turned %.0f deg, %.2f long (retail %.2f)' % (sp['part'], n, len(sel), '-'.join(ch), np.degrees(ang), L, at[-1]))
+
+
+def _bends(d, at, soft):
+    """weights (n, segments) at the distances d along a chain with its joints at `at` (the last one its end), each bend spread `soft` to both sides"""
+    u = np.clip((np.asarray(d, float)[:, None] - at[1:-1]) / (2 * soft) + 0.5, 0, 1)
+    past = np.c_[np.ones(len(u)), np.cumprod(u * u * (3 - 2 * u), axis=1), np.zeros(len(u))]
+    return past[:, :-1] - past[:, 1:]
 
 
 def _braid(co, W, sw0, part, sp, log):
@@ -1125,6 +1206,60 @@ def _ride(co, tri, W, part, k, on, log):
     for i, w in ride.items():
         W[i] = w
     log('ride: part %d (%d vertices) with part %d' % (k, len(sel), on))
+
+
+def _tuck(co, tri, W, J, H, log, reach=0.05):
+    """The skin of the neck under a collar, scarf or shirt goes with the cloth that covers it. NT hangs it on the neck, whose joint lies elsewhere in 012:
+    Vaan's looked up and the skin under his scarf swung out over scarf and goggles. J, H: the neck's and the head's joint"""
+    from scipy.spatial import cKDTree
+    L = np.linalg.norm(H - J)
+    up = (H - J) / L
+    nk = np.array([w.get('neck', 0.0) for w in W])
+    hd = np.array([w.get('head', 0.0) for w in W])
+    rel = co - J
+    h = rel @ up
+    out = rel - h[:, None] * up
+    out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
+    skin = (nk > 0.05) & (nk >= hd) & (np.linalg.norm(rel, axis=1) < 2 * L)
+    lid = tri[((nk + hd < 0.05) & (np.linalg.norm(rel, axis=1) < 2.5 * L))[tri].all(1)]
+    if not skin.any() or not len(lid):
+        return
+    sel, n = np.flatnonzero(skin), min(48, len(lid))
+    near = cKDTree(co[lid].mean(1)).query(co[sel], k=n)[1].reshape(len(sel), n)
+    at = np.unique(co.round(5), axis=0, return_inverse=True)[1].reshape(-1)
+    piece = np.zeros(len(co), int)
+    piece[tri.ravel()] = np.repeat(_islands(at[tri], len(co)), 3)
+    on = {}
+    for i, js in zip(sel, near):
+        sh, d = _closest(co[i], co[lid[js]])
+        to = (sh[..., None] * co[lid[js]]).sum(1) - co[i]
+        ok = (d < reach) & ((piece[lid[js, 0]] != piece[i]) | (d > 0.002)) & (to @ out[i] > 0.8 * d)   # (nearer: the skin's own surface)
+        if ok.any():
+            q = int(np.argmin(np.where(ok, d, np.inf)))
+            on[i] = [(v, x) for v, x in zip(lid[js[q]], sh[q]) if x > 1e-4]
+    if not on:
+        return
+    old, under = [dict(w) for w in W], np.array(sorted(on))
+    far, by = cKDTree(co[under]).query(co[sel])
+    f = np.clip(1 - far / (0.4 * L), 0, 1)                    # above the cloth's edge it goes over to the neck's own, or the skin folds there
+    f = f * f * (3 - 2 * f) * (1 - hd[sel] / nk[sel])
+    for i, k, q in zip(sel, f, under[by]):
+        if k < 1e-3:
+            continue
+        w = {b: (1 - k) * x for b, x in old[i].items()}
+        for v, x in on[q]:
+            for b, y in old[v].items():
+                w[b] = w.get(b, 0.0) + k * float(x) * y
+        top = sorted(w.items(), key=lambda kv: -kv[1])[:4]
+        t = sum(x for _, x in top)
+        W[i] = {b: x / t for b, x in top if x / t > 1e-4}
+    low = (h < 0) & (nk > 0.01) & (np.linalg.norm(rel, axis=1) < 3 * L)      # (hair has no share of the neck)
+    for i in np.flatnonzero(low):                            # and the bare chest below the joint stays put: Squall's rose over his pendant
+        k, w = min(1.0, -h[i] / L), W[i]
+        x = [k * w.get(b, 0.0) for b in ('neck', 'head')]
+        w.update((b, w[b] - y) for b, y in zip(('neck', 'head'), x) if y > 0)
+        w['chest'] = w.get('chest', 0.0) + sum(x)
+    log('neck: %d vertices under clothes go with them' % len(on))
 
 
 def _attach(co, W, part, parts, log, top=0.15):
@@ -1510,7 +1645,7 @@ def _retail_regions(ch):
     return out
 
 
-def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4, chain=True, fixed=None, near_face=None, cloth=None, anchor=None, anchor_parts=None, loose_from=(), smooth=4):
+def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4, chain=True, fixed=None, near_face=None, cloth=None, anchor=None, anchor_parts=None, loose_from=(), smooth=4, swing=None):
     """retail's extra bones (capes, cloth, skirts, hair, tails, ribbons, toes: the ones the game swings or bends) onto
     the NT vertices that hang there. The fit gives an NT vertex only the core bones and fingers, so NT's own cloth /
     hair bones were folded into their parents and those pieces moved rigidly. Only vertices NT weights to bones of its
@@ -1519,7 +1654,8 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
     `near` x the rig's height of retail vertices on extra bones; each vertex then takes the blend of its 4 nearest
     such retail vertices' weights (in proportion to its own NT share on extra bones). Toes: NT's ToeBase share goes
     to l_toe / r_toe. `loose_from`: retail weapon-slot parts that are cloth to match too (Cloud of Darkness's cape is her
-    wep2, on the mant bones: with every wep part left out her NT cape found no swing bones). co: GMO space."""
+    wep2, on the mant bones: with every wep part left out her NT cape found no swing bones). `swing`: the vertices of NT's capes that
+    hang from the body's bones at the top and flare out past the chain's reach below (the hem of Bartz's stayed on his chest). co: GMO space."""
     import re
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
@@ -1629,7 +1765,7 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
     used_x = {b for w, x_ in zip(RW, xr) if x_ for b, x in w.items() if x > 0.05 and is_x(b)}
     if chain:
         _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, hang & ~take, height, log, keep, share=share, cloth=cloth,
-                       anchor=anchor, reg_of=reg_of, piece=(lab, hang, take))
+                       anchor=anchor, reg_of=reg_of, piece=(lab, hang, take), swing=swing)
     _one_region(W, W0, lab, is_x, reg_of, log)
     if cloth is not None and cloth.any() and not os.environ.get('NTMOD_NO_SMOOTH'):
         _smooth_cloth(W, co, src.tri, cloth & np.array([any(is_x(b) for b in w) for w in W]), keep, log, iters=smooth)
@@ -1698,7 +1834,7 @@ def _one_region(W, W0, lab, is_x, reg_of, log):
         log('loose bones: %d vertices of pieces on both head and torso bones kept to one' % fixed)
 
 
-def _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, rest, height, log, keep, near=0.12, share=None, cloth=None, anchor=None, reg_of=None, piece=None):
+def _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, rest, height, log, keep, near=0.12, share=None, cloth=None, anchor=None, reg_of=None, piece=None, swing=None):
     """the hanging vertices the vertex match left (NT's cape / coat / ribbon is longer or wider than retail's, so too
     few of its vertices lie on retail's): each goes onto the nearest segment (bone head -> child head) of a retail
     extra bone that retail skins vertices to, within `near` x height, blended with the bone's parent near its head
@@ -1775,6 +1911,8 @@ def _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, rest, heig
     # an NT cloth-sim vertex has no reach limit while the chain is nearer than the body: NT's capes flare out behind at
     # rest (its sim drops them), so their lower half lay past the reach and stayed on the chest, torn off the top
     far_ok = cloth[idx] if cloth is not None else np.zeros(len(idx), bool)
+    if swing is not None:
+        far_ok = far_ok | swing[idx]
     if anchor is not None:                                    # (capes hang from the chest: not Tidus's hip chain, torn)
         far_ok = far_ok & (anchor[idx] == 'torso')
     reach = np.full(len(idx), near * height)
@@ -2300,12 +2438,16 @@ def _grip_to_retail(gco, sw0, sk, ren, canon, T, maps, spec, hands, rig_bytes, l
         X = fingers_x(pf); X.update(thumb_x(pt))
         gco[:] = _apply_x(gco, sw0, X)
         Jf = moved(J, X, fch + [thumb])
+        ends = {ch[-1]: _tip(J, ch) for ch in fch + [thumb]}
+        carry = lambda: ends.update({b: (X[b] @ np.append(p, 1))[:3] for b, p in ends.items() if b in X})
+        carry()
         wrap = (spec.get('wrap') or {}).get(hand)
         if wrap:
             log('grip %s: closed round the shaft' % hand)
             X = _wrap_hand(gco, sw0, Jf, fch, thumb, N, _hold_poses(rig_bytes, hand, wrap), wrap['radius'], wrap.get('firm', True), log=log)
             gco[:] = _apply_x(gco, sw0, X)
             Jf = moved(Jf, X, fch + [thumb])
+            carry()
         # the grip editor's turns (Studio), about the fitted joints: the same bends the Studio previews on grip_rig's joints
         adj = (spec.get('adjust') or {}).get(hand) or {}
         af, at = list(adj.get('fingers', [0, 0, 0])), list(adj.get('thumb', [0, 0, 0, 0]))
@@ -2313,8 +2455,10 @@ def _grip_to_retail(gco, sw0, sk, ren, canon, T, maps, spec, hands, rig_bytes, l
             X = fingers_x(af, Jf); X.update(thumb_x(at, Jf))
             gco[:] = _apply_x(gco, sw0, X)
             Jf = moved(Jf, X, fch + [thumb])
+            carry()
         info[hand] = {'palm': N.round(5).tolist(), 'adjust': {'fingers': af, 'thumb': at},
-                      'fingers': [[Jf[b].round(5).tolist() for b in ch] for ch in fch], 'thumb': [Jf[b].round(5).tolist() for b in thumb]}
+                      'fingers': [[Jf[b].round(5).tolist() for b in ch] for ch in fch], 'thumb': [Jf[b].round(5).tolist() for b in thumb],
+                      'tips': [ends[ch[-1]].round(5).tolist() for ch in fch + [thumb]]}
         done.add(s_)
         log('grip %s: retail pose copied: fingers %s deg (%.3f -> %.3f), thumb turn %s bend %d (%.3f -> %.3f)%s'
             % (hand, [round(x) for x in pf], f0, cf, [round(x) for x in pt[:3]], round(pt[3]), t0, ct,
@@ -2582,7 +2726,32 @@ def _weapon_pics(nt, path, recipe):
     return model, pics, mats, col
 
 
-def weapon_pictures(nt, recipe):
+def _beside(rig, recipe, pics):
+    """the picture of the slots kept as retail's (steps ('retail', slot)) under the NT weapon's, on one sheet: they share a texture
+    with it and 012 has no other to spare (three of Vaan's 18 weapons with his sword's).
+    shortcut: those show 012's own picture, not a texture pack's; match the pack's picture when somebody misses it"""
+    import charmod_gim as gim
+    import charmod_gmo as Gm
+    from PIL import Image
+    from . import weapons as W
+    slots = [t[1] for t in recipe['weapons']['slots'] if t[0] == 'retail']
+    if not slots:
+        return pics
+    m, S = Gm.Model(rig), W.Slots(rig)
+    tex = {t for s in slots for mt in m.part_materials(S.slots[s][0]) for t in m.mat_textures(mt)}
+    assert len(tex) == 1 and len(pics) == 1, 'retail weapons beside NT\'s: one NT weapon, one retail texture (%d, %d)' % (len(pics), len(tex))
+    (k, (model, pic, mat)), = pics.items()
+    h, w = pic.shape[:2]
+    old = F._resize_straight(gim.decode(m.texture_image(tex.pop())[4:]), w, h, Image.LANCZOS)
+    for sub in model.submeshes:
+        sub.uvs = np.clip(sub.uvs.astype(np.float64), 0, 1) / [1, 2]
+    if mat is not None:
+        flat = np.empty_like(mat); flat[...] = (128, 128, 0, 255)
+        mat = np.concatenate([mat, flat])
+    return {k: (model, np.concatenate([pic, old]), mat)}
+
+
+def weapon_pictures(nt, recipe, rig=None):
     """{item: (g1m.Model, colour picture, material map or None)} of the recipe's weapons. One on several pictures (Garland's
     sword and its red plume, the Emperor's staff) gets them in one sheet, its UVs moved to match. weapons['one_sheet']: all the
     items on one sheet: 012 has fewer weapon textures than NT has pictures, and of the slots on one texture the last one
@@ -2614,7 +2783,7 @@ def weapon_pictures(nt, recipe):
                         log('WARNING: weapon %s tiles its picture (UVs %.2f..%.2f): wrong on a shared sheet' % (k, lo, hi))
                     sub.uvs = (np.clip(uv, 0, 1) + [n % cols, n // cols]) / [cols, rows]
             out[k] = (model, pic, mat)
-    return out
+    return out if rig is None else _beside(rig, recipe, out)
 
 
 def _sheet(pics, mats):
@@ -2662,6 +2831,8 @@ def _slot_step(S, step, items, spec_w, log, skip=None):
         S.like(step[2], step[1], log=log)
     elif step[0] == 'same':                            # ('same', slot, slot of its original[, item]): retail's second copy (Slots.same)
         S.same(step[1], step[2], items[step[3]] if len(step) > 3 else None, log=log)
+    elif step[0] == 'retail':                          # ('retail', slot): retail's stays, on the NT weapon's sheet (_beside)
+        S.retail(step[1])
     elif step[0] == 'empty':                           # ('empty', slot): nothing to draw there (the body wears it: _wear)
         S.empty(step[1])
     elif step[0] == 'gun':
@@ -2682,8 +2853,28 @@ def _slot_step(S, step, items, spec_w, log, skip=None):
         S.loose_bones(step[1], log=log)                      # chains etc. on the bones the game swings
 
 
+def weapon_sets(recipe):
+    """[(012 costume or None for the others, the recipe with its weapons)]: weapons['costumes'] = {'2p': {field: value}}, a costume's
+    own NT designs (`items` go over the main ones, other fields in their place)"""
+    w = recipe['weapons']
+    main = {k: v for k, v in w.items() if k != 'costumes'}
+    return [(None, {**recipe, 'weapons': main})] + [
+        (c, {**recipe, 'rig': 'models/p_%s_%s.gmo' % (recipe['mod']['code'], c),
+             'weapons': {**main, **x, 'items': {**main['items'], **x.get('items', {})}}}) for c, x in sorted((w.get('costumes') or {}).items())]
+
+
 def build_weapons(nt, mod_dir, recipe, log=log):
-    """the recipe's NT weapons into every model's skin (the body stays); a weapon reaching past a model's position
+    """the recipe's NT weapons into every model's skin (the body stays), costumes with their own designs (weapon_sets) apart"""
+    sets = weapon_sets(recipe)
+    own = set().union(*[costume_stems(recipe, c) for c, _ in sets if c])
+    for c, rc in sets:
+        if c:
+            log('weapons of costume %s' % c)
+        _build_weapons(nt, mod_dir, rc, (lambda stem, on=costume_stems(recipe, c): stem in on) if c else (lambda stem: stem not in own), log)
+
+
+def _build_weapons(nt, mod_dir, recipe, wanted, log):
+    """one set of weapons into the skins of the models `wanted` takes; a weapon reaching past a model's position
     range is made a little smaller about its hand until it fits"""
     import re
     import charmod_gmo as Gm
@@ -2691,10 +2882,10 @@ def build_weapons(nt, mod_dir, recipe, log=log):
     from .body import write_parts
     spec_w = recipe['weapons']
     items = {}
-    for k, (model, pic, _mat) in weapon_pictures(nt, recipe).items():
+    rig_main = open(os.path.join(mod_dir, recipe['rig']), 'rb').read()
+    for k, (model, pic, _mat) in weapon_pictures(nt, recipe, rig_main).items():
         items[k] = W.nt_weapon(model, pic)
         log('weapon %s: %d vertices, %d triangles' % (k, len(items[k].co), len(items[k].tri)))
-    rig_main = open(os.path.join(mod_dir, recipe['rig']), 'rb').read()
     S = W.Slots(rig_main)
     _fill_slots(S, items, spec_w, log)
     # an EX / second form whose weapons are others: the recipe's 'forms' {section: slot steps}, or the same steps fitted to
@@ -2722,7 +2913,7 @@ def build_weapons(nt, mod_dir, recipe, log=log):
         for gp, rel in character_models(mod_dir):
             stem = os.path.splitext(os.path.basename(gp))[0]
             p = os.path.join(skin_dir, stem + '.skin')
-            if not os.path.isfile(p):
+            if not wanted(stem) or not os.path.isfile(p):
                 continue
             rig = open(os.path.join(mod_dir, rel), 'rb').read()
             kept = {s_ for c, ks in spec_w.get('keep', {}).items() if stem in costume_stems(recipe, c) for s_ in ks}   # retail's there
@@ -2785,7 +2976,7 @@ def weapon_hd(nt, mod_dir, recipe, built_obj_dir, textures_dir, log=log):
     from PIL import Image
     from . import weapons as W
     pics = []
-    for _model, p, mat in weapon_pictures(nt, recipe).values():
+    for _model, p, mat in (x for _, rc in weapon_sets(recipe) for x in weapon_pictures(nt, rc, open(os.path.join(mod_dir, rc['rig']), 'rb').read()).values()):
         p[..., 3] = np.where(p[..., 3] >= 128, 255, 0)
         pics.append((p, mat))
     os.makedirs(textures_dir, exist_ok=True)
@@ -2974,8 +3165,8 @@ def package(nt_dir, mod_dir, recipe, disc, out_dir):
     write_faces(obj)                                     # (before the looks' models move to the DLC folder: theirs stay in obj/)
     if recipe.get('new_looks'):
         dlc_looks(recipe, disc, obj, dest + '-looks')
-    write_lods(obj, disc, same)
     write_scenes(nt_dir, recipe, disc, dest)
+    write_lods(obj, disc, same)                           # (after the scenes: their finger joints change the hands' draws)
     for f in sorted(os.listdir(obj)):                    # hooks_models.cpp kMaxStaging: a bigger file is not loaded, the original model shows
         if f.endswith('.gmo') and os.path.getsize(os.path.join(obj, f)) > 19 << 20:
             log('WARNING: %s is %.1f MiB, over the game\'s 19 MiB' % (f, os.path.getsize(os.path.join(obj, f)) / 2 ** 20))
@@ -2983,19 +3174,35 @@ def package(nt_dir, mod_dir, recipe, disc, out_dir):
 
 
 def held_weapons(nt, rig, recipe):
-    """{'r_wep': Slots.placed} of the first NT weapon on each hand's bone"""
+    """{'r_wep': (*Slots.placed, Slots.long, scenes.thickness)} of the first NT weapon on each hand's bone, and of the others on bones of their own
+    (Firion has seven), 'slots': {'r_wep': 012's part for it}, 'items': {'r_wep': NT's name for it}"""
+    from . import scenes
     from . import weapons as W
     if not recipe.get('weapons'):
         return {}
-    S, out = W.Slots(rig), {}
-    _fill_slots(S, {k: W.nt_weapon(m, p) for k, (m, p, _) in weapon_pictures(nt, recipe).items()}, recipe['weapons'], lambda *a: None)
+    S, out, slots, items = W.Slots(rig), {}, {}, {}
+    meshes = {k: W.nt_weapon(m, p) for k, (m, p, _) in weapon_pictures(nt, recipe, rig).items()}
+    _fill_slots(S, meshes, recipe['weapons'], lambda *a: None)
+    key = {t[1]: t[2] for t in recipe['weapons']['slots'] if t[0] in ('fit', 'hold', 'double')}
     for s in sorted(S.new, key=lambda x: int(x[3:])):
-        if s in S.model and len(S.new[s].co) > 3 and len(S.new[s].co) == len(S.model[s].co):
-            out.setdefault(W.hand_bone(S.new[s].weights), S.placed(s))
-    out = {k: v for k, v in out.items() if k in ('r_wep', 'l_wep')}
+        hand = W.hand_bone(S.new[s].weights)
+        if re.fullmatch(r'[lr]_wep\d?', hand) and hand not in out and s in S.model and len(S.new[s].co) > 3 and len(S.new[s].co) == len(S.model[s].co):
+            k = key.get(s) or next(k for k, m in meshes.items() if np.array_equal(m.co, S.model[s].co))
+            item = re.match(r'item/(w_[a-z]{3}\d{3}_\d+)', recipe['weapons']['items'][k])[1]
+            if hand not in scenes.WEAPONS and item in items.values():     # (Cecil's r_wep1: the same sword)
+                continue
+            out[hand], slots[hand], items[hand] = (*S.placed(s), S.long(s), scenes.thickness(S.surface(s), *S.long(s))), s, item
+    out['slots'], out['items'] = slots, items
     if recipe.get('joined') and recipe['joined'][1] in S.new:
-        out['joined'] = S.placed(recipe['joined'][1])
+        out['joined'] = (*S.placed(recipe['joined'][1]), S.long(recipe['joined'][1]))
     return out
+
+
+def scene_hands(recipe):
+    """_hand_points as fit_body has them: without the finger bones the hands of the scenes missed the turn their meshes got"""
+    if not recipe.get('retail_hands', True):
+        return lambda *a: None
+    return lambda sk, ren, canon, T: _hand_points(sk, ren, {**canon, **_finger_bones(sk, ren, recipe.get('fingers', {}))}, T)
 
 
 def write_scenes(nt_dir, recipe, disc, dest, models=True):
@@ -3004,7 +3211,10 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
     models=False: only those, no NT model was built. False: this fighter has no scenes"""
     import re
     import charmod
-    from . import scenes
+    from . import curl, hands, joints, motion, mouth, scenes, sound
+    from .effects import Effects
+    from .summon import Summon
+    from .body import Character
     nt, d, code = NTArchive(nt_dir), charmod.Disc(disc), recipe['mod']['code']
     obj, own = os.path.join(dest, 'install', 'obj'), os.path.join(dest, 'scenes', 'obj')
     objx, rig = (d.try_read('obj/%s_%s%s' % (k, code, e)) for k, e in (('p', '.objx'), ('d', '.gmo')))
@@ -3013,25 +3223,48 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
         return False
     g1ms = [b for k, b in gmpk_split(nt.read(recipe['package'])) if k == 'g1m']
     sk = g1m.Skeleton.from_g1m(g1ms[recipe['g1m']['skeleton']])
-    weapons = held_weapons(nt, bytes(d.read('obj/p_%s_1p.gmo' % code)), recipe)
-    built, item, k = {}, None, None
+    sets = weapon_sets(recipe) if recipe.get('weapons') else [(None, recipe)]
+    held = {c: held_weapons(nt, bytes(d.read('obj/p_%s_%s.gmo' % (code, c or '1p'))), rc) for c, rc in sets}
+    skin = scenes.flesh([g1m.Model(g1ms[i], sk) for i in dict.fromkeys([recipe['g1m']['body'], *recipe['g1m'].get('extra', [])])], sk, recipe)
+    built, fingers_of, item, k = {}, {}, None, None
     if recipe.get('item'):
-        from .body import Character
         from .weapons import nt_weapon
         item = nt_weapon(*weapon_pictures(nt, {**recipe, 'weapons': {'items': {'item': recipe['item']['path']}}})['item'][:2])
     if models:
         bodies = {n: open(os.path.join(obj, n), 'rb').read() for n in sorted(os.listdir(obj)) if re.fullmatch(r'p_%s_\dp\.gmo' % code, n)}
     else:
         bodies = {n: bytes(b) for n in ('p_%s_%dp.gmo' % (code, i) for i in range(1, 10)) if (b := d.try_read('obj/' + n)) is not None}
+    more = Summon if recipe.get('summon') else Effects if recipe.get('effects') else None      # (one of the two: both would be ITEM)
+    summon = more and more(nt, recipe, re.match(r'character/p_([a-z]+\d+)_', recipe['package']).group(1))
+    if summon:
+        log('scenes: %s' % summon.note())
     for name, body in bodies.items():
+        if item is not None or summon is not None:
+            k = scenes.Retarget(sk, recipe, Character.load(body), scene_hands(recipe)).k
         if item is not None:
-            k = scenes.Retarget(sk, recipe, Character.load(body), _hand_points).k
             body = scenes.add_item(body, item, k)
-        motions, new, shots = scenes.convert(nt, code, recipe, sk, body, bytes(objx), bytes(rig), _hand_points,
-                                             weapons, lambda s: log('%s: %s' % (name, s)))
+        # made on the disc's model: the same bytes with and without the NT models, which online play needs (a built one's bones are off in the last bit)
+        ref = d.try_read('obj/' + name)
+        ref = body if ref is None else bytes(ref) if item is None else scenes.add_item(bytes(ref), item, k)
+        rest = hands.REST.get(name[2:-4])
+        fingers = scenes.Retarget(sk, recipe, Character.load(ref), scene_hands(recipe), None, rest).joints
+        hand_joints, ch_ = dict(fingers), Character.load(ref)
+        if name[2:-4] in recipe.get('scene_hems', ()):
+            fingers.update(joints.hems(np.linalg.inv(motion.bind_rest(ch_)), {b.name: i for i, b in enumerate(ch_.bones)}))
+        fingers_of[name] = fingers
+        ref = joints.add(ref, fingers, False)
+        body = joints.fits(joints.add(body, fingers, models))
+        if summon is not None:
+            ref, body = summon.add(ref, k, False), summon.add(body, k, models or summon.light)
+        motions, new, shots, heard = scenes.convert(nt, code, recipe, sk, ref, bytes(objx), bytes(rig), scene_hands(recipe),
+                                             held.get(name[-6:-4], held[None]), lambda s: log('%s: %s' % (name, s)), rest, summon, skin, name[2:-4])
         if new is None:                                  # all or none: the camera is the fighter's, not the costume's
             return False
+        if models:
+            body = curl.fight(body, hand_joints, bytes(objx), lambda s: log('%s: %s' % (name, s)), recipe.get('hand_reach', 0.6))
         built[name] = scenes.add_to(body, motions)
+        if summon is not None and models:
+            summon.pictures(body, os.path.join(dest, 'install', 'textures'))
     if not built:
         return False
     os.makedirs(own, exist_ok=True)
@@ -3040,15 +3273,21 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
         if models:
             with open(os.path.join(obj, name), 'wb') as f:
                 f.write(data)
+            if summon is not None and summon.soft and (face := mouth.write_face(os.path.join(obj, name), log=log)):
+                with open(os.path.join(obj, name[:-4] + '.face'), 'wb') as f:
+                    f.write(face)
             if (body := d.try_read('obj/' + name)) is None:
                 continue
-            data = scenes.original(bytes(body), data, item, k)
+            data = scenes.original(bytes(body), data, item, k, fingers_of[name], summon)
         with open(os.path.join(own, name), 'wb') as f:
             f.write(data)
     with open(os.path.join(obj, 'p_%s.scenes' % code), 'wb') as f:
         f.write(new)
     with open(os.path.join(obj, 'p_%s.shots' % code), 'wb') as f:
         f.write(shots)
+    if (sounds := sound.table(nt, heard, log)):
+        with open(os.path.join(obj, 'p_%s.sounds' % code), 'wb') as f:
+            f.write(sounds)
     return True
 
 

@@ -30,9 +30,18 @@ static Bytes shots(uint32_t frames) {
 }
 static Bytes body(const Opt& o = {}, std::vector<std::string> nt = {"NT__900A"}, float travel = 1.f) { NtOpt x; x.first_name = "_900A"; x.nt = std::move(nt); x.nt_travel = travel; return model(o, x); }
 static Bytes camera(float first = -1.f, const Opt& o = {}) { NtOpt x; x.first_name = "_010A"; x.first_other = first; return model(o, x); }
-struct Build { int version = 24; uint32_t frames = 185, said = 185; Opt one, two; std::string kinds = "12rs"; size_t rig_more = 0; std::vector<std::string> nt{"NT__900A"}; float nt_travel = 1.f; Bytes rig = camera(7.f); };
+struct Build { int version = 24; uint32_t frames = 185, said = 185; Opt one, two; std::string kinds = "12rs"; size_t rig_more = 0, more = 0; std::vector<std::string> nt{"NT__900A"}; float nt_travel = 1.f; Bytes rig = camera(7.f); };
+static Bytes heavy(Bytes m, size_t n) {   // n more bytes, in a block the game skips
+    if (!n) return m;
+    const uint32_t all = uint32_t(m.size() - 16 + n), size = uint32_t(n);
+    std::memcpy(&m[20], &all, 4); m.resize(m.size() + n);
+    const uint32_t h[4] = {15u | 16u << 16, size, 16, 16};
+    std::memcpy(&m[m.size() - n], h, 16);
+    const uint32_t body[2] = {0x80F1u, size - 16}; std::memcpy(&m[m.size() - n + 16], body, 8);
+    return m;
+}
 static Bytes share(const Build& o = {}) {
-    const Bytes disc = body({}, {}), first = body(o.one, o.nt, o.nt_travel);
+    const Bytes disc = body({}, {}), first = heavy(body(o.one, o.nt, o.nt_travel), o.more);
     B b{'N', 'T', 'S', '1'}; put(b, uint16_t(o.version)); put(b, uint16_t(o.said)); b.push_back(uint8_t(o.kinds.size()));
     for (char k : o.kinds) {
         const Bytes t = k == 'r' ? o.rig : k == 's' ? shots(o.frames) : k == '1' ? first : body(o.two);
@@ -100,6 +109,8 @@ int main(int argc, char** argv) {
     CHECK(o.models.size() == 2 && o.models["obj/p_sev200_1p.gmo"] == body() && o.costumes == 6 && o.frames == 185 && o.version == 24 && o.rig == camera(7.f) && o.shots == shots(185));
     const auto bad = [&](const char* what, const Bytes& b, const char* code = "sev200") { std::string w; SceneFiles f; if (scene_share_open(b, code, disc, &f, &w) || w.empty()) { std::printf("not refused: %s\n", what); g_bad++; } };
     bad("a fighter the disc has not", share(), "sev999");
+    { Build b; b.more = 3500000; std::string w; SceneFiles f; CHECK(scene_share_open(share(b), "sev200", disc, &f, &w)); if (!w.empty()) std::printf("over 3 MB: %s\n", w.c_str());   // Onion Knight's, Kuja's
+      b.more = 7000000; bad("over 6 MB", share(b)); }
     { Build b; b.one.travel = 9; bad("other travel", share(b)); }
     { Build b; b.nt = {"NT__1"}; bad("a move of the fight", share(b)); b.nt = {"_900B"}; bad("another motion", share(b)); b.nt = {"NT__902A"}; bad("a scene the disc has not", share(b)); b.nt = {"NT__900A", "NT__900A"}; bad("a scene twice", share(b)); }
     { Build b; b.nt_travel = 9; bad("a scene that goes somewhere else", share(b)); }
