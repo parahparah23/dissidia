@@ -312,6 +312,21 @@ assert {k: v[0][0][0] for k, v in tail.joints.items()} == {'a': 'a_00', 'b': 'b_
 assert all(abs(np.hypot(p[0, 1] - .764, p[0, 2]) - .764) < .005 for _, _, p in got.values()) and np.allclose(got[2][1][0], [0, np.sin(np.radians(75)), -np.cos(np.radians(75))], atol=.02), got
 assert JT.ours('tail3_02') and JT.ours('l_fing3b_31') and not JT.ours('tail3')
 
+# 012's list of the waist and all under it has 100 places
+def _waist(n):
+    import types
+    from unittest import mock
+    bones = [types.SimpleNamespace(name='root', parent=-1), types.SimpleNamespace(name='waist', parent=0)] + [types.SimpleNamespace(name='b', parent=i) for i in range(1, n)]
+    with mock.patch('ntmod.body.Character.load', return_value=types.SimpleNamespace(bones=bones)):
+        return JT.fits(b'gmo')
+
+
+assert _waist(100) == b'gmo'
+try:
+    _waist(101)
+    raise SystemExit('101 bones from the waist up were taken')
+except ValueError:
+    pass
 # every model's fingers: 4 and a thumb per hand, joints and tips at a length a finger has
 from ntmod import hands as HD  # noqa: E402
 for name, row in HD.REST.items():

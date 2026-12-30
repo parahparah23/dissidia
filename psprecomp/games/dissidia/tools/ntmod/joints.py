@@ -11,6 +11,18 @@ HEM = 0.1                                                        # m
 SOFT = 0.3                                                       # a joint's bend is spread over this part of the shorter segment, each way
 
 
+def fits(gmo):
+    """012 has room for 100 bones in a fighter's list of the waist and all under it (actor +0xA00 to +0xB97); the field behind it is another one's"""
+    from .body import Character
+    bones, under = Character.load(gmo).bones, set()
+    for i, b in enumerate(bones):
+        if b.name == 'waist' or b.parent in under:
+            under.add(i)
+    if len(under) > 100:
+        raise ValueError('%d bones from the waist up: more than 100' % len(under))
+    return gmo
+
+
 def ours(name):
     return re.fullmatch(r'([lr]_fing(3b|1a)|[lr]_tibia|tail\d)_\d\d', name) is not None
 

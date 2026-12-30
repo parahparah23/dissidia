@@ -3253,7 +3253,7 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
             fingers.update(joints.hems(np.linalg.inv(motion.bind_rest(ch_)), {b.name: i for i, b in enumerate(ch_.bones)}))
         fingers_of[name] = fingers
         ref = joints.add(ref, fingers, False)
-        body = joints.add(body, fingers, models)
+        body = joints.fits(joints.add(body, fingers, models))
         if summon is not None:
             ref, body = summon.add(ref, k, False), summon.add(body, k, models or summon.light)
         motions, new, shots, heard = scenes.convert(nt, code, recipe, sk, ref, bytes(objx), bytes(rig), scene_hands(recipe),
