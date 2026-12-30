@@ -622,13 +622,11 @@ models. Nothing is installed: files go to `mods/.net_scenes/`, are served for th
 - What was received stays in memory while the player is in the group: a rematch sends nothing again.
 - Not in PPSSPP-compatible mode.
 
-- **The same bones on every copy** (`plain_file_read` in `hooks_io.cpp`, `nt_plain_words` in `nt_scenes.cpp`). NT's models, and the 012 models in a `.share`, have 30 or more bones behind the disc's (finger joints, tails, hems, effects),
-  and the game keeps a count of them in the fighter (+0xA04) that the fight's checks compare. So in a session every fighter model that is **not** agreed (refused, switched off, a teammate's, a CPU's, a later tag-in's) is changed while the file is
-  read: the extra bones become one BlindData block, which the game skips, their skin goes to the disc's bone above them (the rest pose stays the same to the bit) and their lines in the motions name no bone. The file on disk does not change, and
-  mods made by older converters get it too. A fighter mod whose first bones are not the disc's is left alone (logged). Until 29 Dec (v26, v27) such a fighter desynced at frame 0.
+- **Other bones on one copy.** NT's models, and the 012 models in a `.share`, have 30 or more bones behind the disc's (finger joints, tails, hems, effects). A fighter that is not agreed (refused, switched off, a teammate's, a CPU's, a later
+  tag-in's) keeps them on its owner's copy alone. That is allowed since 25aa2f73: the bone list in the fighter (+0xA00) is neither compared nor written by a resync. Before (v26, v27) such a fighter desynced at frame 0.
 - A scene model may be 6 MB (Onion Knight's, Cloud of Darkness's, Kefka's and Kuja's are over the 3 MB of a skin); the reason of a refusal is logged on the copy that refuses.
 
-Log: `[NTSCENES] this match: fighter 7 (for100): received | own files | not used`, `obj/p_ten110_1p.gmo: the disc's bones for this match`, `received scenes of fighter 5 are refused: <why>`, `online: the intro is held | let go at frame N` (the same N on every copy). Test: `tests/run_scene_net_test.sh`
+Log: `[NTSCENES] this match: fighter 7 (for100): received | own files | not used`, `received scenes of fighter 5 are refused: <why>`, `online: the intro is held | let go at frame N` (the same N on every copy). Test: `tests/run_scene_net_test.sh`
 (`KEEP=<file>` keeps the program: `<program> <folder with the disc's obj/> <code> <share file>` checks a real one).
 
 ## Build id (26 Nov)
