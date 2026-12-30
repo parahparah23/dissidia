@@ -42,8 +42,8 @@ namespace {
 
 const PspModOption kOpt = {
     "HD Models: Player Only",
-    "On: only your own fighter and its assist use a mod's model, which is much faster on phones. Off: every fighter uses it. "
-    "Online each player chooses for their own screen.",
+    "Who uses a mod's model. Online each player chooses for their own screen."
+    "\n=On: only your own fighter and its assist, which is much faster on phones.\n=Off: every fighter.",
     "player_only_models",
     false,
 };

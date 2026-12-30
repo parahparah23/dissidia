@@ -452,8 +452,8 @@ void dissidia_modzip_register_installers() {
     static const PspModInstaller zip = {
         "Install Mod (.zip)",
         "Install a mod from a .zip\nChoose a .zip of a Dissidia mod: a mod folder with a mod.json, loose game files, or files named by CRC "
-        "(like 9a5fad56.edat). DLC skin mods made for the PSP game work too, also big packs: they become extra skins, listed under Skins. "
-        "Mods that contain a program or script are refused. Takes effect the next time the game starts.",
+        "(like 9a5fad56.edat). DLC skin mods work too and go under Skins. "
+        "Mods with a program or script are refused. Takes effect the next time the game starts.",
         "Choose a mod (.zip)",
         ".zip",
         start_import,
@@ -464,8 +464,8 @@ void dissidia_modzip_register_installers() {
     static const PspModInstaller folder = {
         "Install Mod (folder)",
         "Install a mod from a folder\nChoose the folder of a Dissidia mod: a mod folder with a mod.json, loose game files, or files named by CRC "
-        "(like 9a5fad56.edat). DLC skin mods made for the PSP game work too, also big packs: they become extra skins, listed under Skins. "
-        "Mods that contain a program or script are refused. Takes effect the next time the game starts.",
+        "(like 9a5fad56.edat). DLC skin mods work too and go under Skins. "
+        "Mods with a program or script are refused. Takes effect the next time the game starts.",
         "Choose the mod folder",
         "",
         start_import,

@@ -392,7 +392,7 @@ void dissidia_dlc_register_installers() {
     static const PspModInstaller folder = {
         "Install DLC from a Folder",
         "Install the DLC\nChoose the folder with Dissidia 012's DLC files: PSP/GAME/ULUS10566 in a PPSSPP install or on a memory stick "
-        "(files named like eac7bf53.edat). It is listed below as the mod Dissidia 012 DLC. DLC skin mods become extra skins, listed under Skins. Takes effect the next time the game starts.",
+        "(files named like eac7bf53.edat). It becomes the mod Dissidia 012 DLC in the list. DLC skin mods go under Skins. Takes effect the next time the game starts.",
         "Choose the folder with the DLC files",
         "",
         start_import,
@@ -403,7 +403,7 @@ void dissidia_dlc_register_installers() {
     static const PspModInstaller zip = {
         "Install DLC from a Zip",
         "Install the DLC\nChoose a .zip of Dissidia 012's DLC files: the PSP/GAME/ULUS10566 folder of a PPSSPP install or memory stick "
-        "(files named like eac7bf53.edat). It is listed below as the mod Dissidia 012 DLC. DLC skin mods become extra skins, listed under Skins. Takes effect the next time the game starts.",
+        "(files named like eac7bf53.edat). It becomes the mod Dissidia 012 DLC in the list. DLC skin mods go under Skins. Takes effect the next time the game starts.",
         "Choose a .zip of the DLC",
         ".zip",
         start_import,
@@ -416,11 +416,11 @@ void dissidia_dlc_register_installers() {
     static const PspModPicks skins = {
         "Skins",
         "Skins\nInstall costume packs made for the PSP game (.zip), look at each skin and choose which ones are on: up to 8 per fighter, beside the "
-        "fighter's own costumes. Looks only: a skin never changes how a fighter plays.",
+        "fighter's own costumes. Looks only.",
         "Fighter", skin_groups, skin_items, skin_pick_on, skin_pick_remove, skin_picture, skin_view,
         "Install a Skin Pack",
-        "Install a skin pack\nChoose the .zip of a costume pack made for the PSP game (files named like eac7bf53.edat inside). Big packs with hundreds "
-        "of skins are fine: it takes about a minute and its size again in free space. New skins are on while there is room.",
+        "Install a skin pack\nChoose the .zip of a costume pack made for the PSP game (files named like eac7bf53.edat inside). A big pack "
+        "takes about a minute and its size again in free space. New skins are on while there is room.",
         start_import,
     };
     psp_settings_set_mod_picks(skins);

@@ -483,19 +483,19 @@ float desired_rs() { return g_in_game.load() ? g_rs_game : g_rs_menu; }
 struct StageFx { Row row; const char* key; const char* env; int (*level)(); void (*set)(int); const char* label; const char* help; int (*cost)(int); };
 const StageFx k_stage_fx[] = {   // cost: the badge, docs/GRAPHICS.md
     {ROW_RELIEF, "relief", "PSPRECOMP_RELIEF", psp_relief_level, psp_relief_set_level, "Raised Surfaces",
-     "Raised surfaces (PSPRECOMP_RELIEF)\nGives painted stone, brick and carvings of a stage real depth. Low is made for phones; Medium and High add shadows inside the gaps and finer steps, more GPU time. Looks only: nothing in a fight changes. Saved.", [](int v) { return v; }},
+     "Raised surfaces (PSPRECOMP_RELIEF)\nGives painted stone, brick and carvings of a stage real depth. Looks only: nothing in a fight changes.\n=Low: made for phones.\n=Medium: adds finer steps and shadows inside the gaps, more GPU time.\n=High: the finest steps and shadows inside the gaps, the most GPU time.", [](int v) { return v; }},
     {ROW_GRASS, "grass", "PSPRECOMP_GRASS", psp_grass_level, psp_grass_set_level, "Grass",
-     "Grass (PSPRECOMP_GRASS)\nReal blades that bend in the wind and under the fighters' feet on the lawns of The Rift and the meadow of the Crystal Tower. Low is made for phones; Medium and High have more and finer blades and show them farther away. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
+     "Grass (PSPRECOMP_GRASS)\nReal blades that bend in the wind and under the fighters' feet on the lawns of The Rift and the meadow of the Crystal Tower. Looks only: nothing in a fight changes.\n=Low: made for phones.\n=Medium: more and finer blades, shown farther away.\n=High: the most and finest blades, shown the farthest.", [](int v) { return v > 0 ? 1 : 0; }},
     {ROW_TREES, "trees", "PSPRECOMP_TREES", psp_trees_level, psp_trees_set_level, "Trees",
-     "Trees (PSPRECOMP_TREES)\nFuller crowns that sway in the same wind as the grass, on the Crystal Tower. Higher levels have more leaves. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
+     "Trees (PSPRECOMP_TREES)\nFuller crowns that sway in the same wind as the grass, on the Crystal Tower. Higher levels have more leaves. Looks only: nothing in a fight changes.", [](int v) { return v > 0 ? 1 : 0; }},
     {ROW_CRYSTALS, "crystals", "PSPRECOMP_CRYSTALS", psp_crystals_level, psp_crystals_set_level, "Crystals",
-     "Crystals (PSPRECOMP_CRYSTALS)\nYou can see into the pink and blue stones of the Crystal World. Higher levels show more layers inside. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
+     "Crystals (PSPRECOMP_CRYSTALS)\nYou can see into the pink and blue stones of the Crystal World. Higher levels show more layers inside. Looks only: nothing in a fight changes.", [](int v) { return v > 0 ? 1 : 0; }},
     {ROW_MARKS, "marks", "PSPRECOMP_MARKS", psp_marks_level, psp_marks_set_level, "Hit Marks",
-     "Hit marks (PSPRECOMP_MARKS)\nThe cracks of a hard hit stay on the floor or wall for the whole fight, and dust rolls away. Higher levels have room for more of them. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
+     "Hit marks (PSPRECOMP_MARKS)\nThe cracks of a hard hit stay on the floor or wall for the whole fight, and dust rolls away. Higher levels have room for more of them. Looks only: nothing in a fight changes.", [](int v) { return v > 0 ? 1 : 0; }},
     {ROW_WATER, "water", "PSPRECOMP_WATER", psp_water_level, psp_water_set_level, "Water",
-     "Water (PSPRECOMP_WATER)\nRings, wakes and splashes where fighters run, land or fall on the water of Order's Sanctuary. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
+     "Water (PSPRECOMP_WATER)\nRings, wakes and splashes where fighters run, land or fall on the water of Order's Sanctuary. Looks only: nothing in a fight changes.", [](int v) { return v > 0 ? 1 : 0; }},
     {ROW_AIR, "air", "PSPRECOMP_AIR", psp_air_level, psp_air_set_level, "Air",
-     "Air (PSPRECOMP_AIR)\nSomething in the air that fits each stage: embers, petals, moon dust, pyreflies, confetti. Higher levels show more. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
+     "Air (PSPRECOMP_AIR)\nSomething in the air that fits each stage: embers, petals, moon dust, pyreflies, confetti. Higher levels show more. Looks only: nothing in a fight changes.", [](int v) { return v > 0 ? 1 : 0; }},
 };
 const StageFx* stage_fx(int row) { for (const StageFx& f : k_stage_fx) if (f.row == row) return &f; return nullptr; }
 // ---- Quality presets (psp_quality.h) ----
@@ -1355,6 +1355,7 @@ std::string g_pm_note; int64_t g_pm_note_at = 0;   // the last thing the remap d
 PspPadSubject g_pm_pad;                            // the controller the layout page edits (refreshed while the page is shown)
 bool pm_note_fresh() { return !g_pm_note.empty() && now_ms() - g_pm_note_at < 8000; }
 std::string pad_short_name(const std::string& n) { return n.size() > 30 ? n.substr(0, 29) + "~" : n; }
+std::string option_text(const std::string& help, const std::string& value);
 const char* action_help(int a) {
     const uint32_t m = padmap::kActions[a].mask;
     if (m == padmap::CAM) return "Turns the camera back behind you in battle.";
@@ -1575,7 +1576,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             const PspModOption& o = g_mod_opts[size_t(r - ROW_MODOPT0)];
             m.label = o.label;
             m.value = psp_mod_option_on(o) ? "On" : "Off"; m.toggle = true;
-            m.help = std::string(o.label) + "\n" + o.help + " Takes effect the next time the game starts.";
+            m.help = option_text(std::string(o.label) + "\n" + o.help, m.value) + " Takes effect the next time the game starts.";
             out.push_back(std::move(m));
             continue;
         }
@@ -1751,7 +1752,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.can_dec = dm > DM_WINDOW;    // left: towards Window
             m.can_inc = dm < DM_FULL;                                           // right: towards Fullscreen
             m.help = display_has_borderless()
-                ? "Window, borderless or fullscreen\nBorderless is a window with no border that fills the display, so alt-tabbing is quick. Fullscreen takes over the screen. F11 or Alt+Enter switches fullscreen for this session."
+                ? "Window, borderless or fullscreen\nF11 or Alt+Enter switches fullscreen for this session.\n=Window: a normal window that you can move.\n=Borderless: a window with no border that fills the display, so alt-tabbing is quick.\n=Fullscreen: takes over the screen."
                 : "Fullscreen or window\nF11 or Alt+Enter switches for this session.";
             break;
         }
@@ -1791,7 +1792,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Dynamic Resolution";
             m.value = !vk ? "Needs Vulkan" : on ? "On" : "Off"; m.toggle = vk;
             m.can_dec = on; m.can_inc = vk && !on;
-            m.help = "Dynamic resolution\nKeeps a battle at your Battle Frame Cap: when the graphics chip falls behind, the internal resolution drops in small steps (down to 1x), and it returns to Render Scale (In Game) when there is room. It cannot help when the processor is the slow part. With the cap on Unlocked it holds the screen's refresh rate, and does nothing while Vertical Sync is off. Needs Vulkan and extra graphics memory. Saved.";
+            m.help = "Dynamic resolution\nLowers the resolution of a battle in small steps when the graphics chip cannot hold your Battle Frame Cap, and raises it again when there is room. Does not help when the processor is the slow part. With the cap on Unlocked it needs Vertical Sync. Uses extra graphics memory.";
             if (psp_vr::headset()) m.help = "Dynamic resolution\nLowers the resolution of the world in small steps (a fifth at most) when the graphics chip cannot keep up with the refresh rate, and raises it again when it can. The HUD stays sharp. It does not help when the processor is the slow part.";
             break;
         }
@@ -1821,7 +1822,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
 #ifdef PSPRECOMP_HAVE_FG
                      " Frame Generation can fill up to this number."
 #endif
-                     " Menus have their own cap. Until you change it, it follows your screen's refresh rate. Unlocked has no limit.";
+                     " Until you change it, it follows your screen's refresh rate.";
             break;
         }
         case ROW_FRAME_GEN: {
@@ -1845,9 +1846,11 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             else if (avail) why.clear();
             m.help = m.label + "\n" + (hz > 0 && hz < target && target < 1000 ? "The screen shows at most " + std::to_string(hz) + " fps. " : std::string()) +
                      (why.empty() ? std::string() : why + " ") +
-                     fill + ": the game draws what it can; only the missing frames up to that number are generated. Set it with Battle Frame Cap, the row above (Unlocked: the screen's refresh rate). "
-                     "2x to 4x draw fewer real frames and generate the rest. Frame replay goes first: nothing is generated while it reaches the number by itself. Battles only, never the HUD or menus; adds about one frame of input delay. While it generates, the picture is drawn at most 2560x1440. " +
-                     (lsfg ? std::string(kLsfgHelp) : std::string("The first time, a small download is made from the author's page. MAKO FG by Eugenio Segala, CC BY-NC 4.0 (creativecommons.org/licenses/by-nc/4.0), unchanged, for non-commercial use."));
+                     "Battles only, never the HUD or menus. Adds about one frame of input delay."
+                     "\n=Off: only frames the game drew." + (lsfg ? "" : " The first time you turn it on, a small download is made from the author's page.") +
+                     "\n=Fill: only the frames missing up to your Battle Frame Cap are generated."
+                     "\n=2x|3x|4x: fewer real frames are drawn and the rest is generated, at 2560x1440 at most." +
+                     (lsfg ? "\nLSFG4-VK (GPL-3.0), with your own copy of Lossless Scaling." : "\nMAKO FG by Eugenio Segala, CC BY-NC 4.0, unchanged, for non-commercial use.");
             // the chip says it: "(next start)" in the value cut off the row's name
             if (i && (!renderer_vulkan_at_start() || (other && helps))) m.help += " Takes effect the next time the game starts.";
             break;
@@ -1859,7 +1862,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.disabled = !avail;
             m.can_dec = avail && lsfg;
             m.can_inc = avail && !lsfg;
-            m.help = "Frame Generation Engine\n" + std::string(kLsfgHelp);
+            m.help = "Frame Generation Engine\n=MAKO FG: made by Eugenio Segala, CC BY-NC 4.0. Needs nothing else.\n=LSFG: " + std::string(kLsfgHelp).substr(5);
             break;
         }
         case ROW_FRAME_GEN_DLL:   // Android: the phone has no Steam folder to look in
@@ -1877,14 +1880,13 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.disabled = !avail;
             m.can_dec = avail && q > 0;
             m.can_inc = avail && q < 2;
-            m.help = "Frame Gen Mode\n" + std::string(lsfg_chosen() ?
-                "Quality follows motion in finer detail and costs more graphics time. Performance costs less and leaves more ghost images around fast movement; with a small picture it saves little." :
+            m.help = std::string("Frame Gen Mode\nHow carefully the motion between two frames is searched.") + (lsfg_chosen() ?
+                "\n=Quality: follows motion in finer detail and costs more graphics time.\n=Balanced: the default.\n=Performance: costs less and leaves more ghost images around fast movement. With a small picture it saves little." :
 #if defined(_WIN32) || defined(__ANDROID__)
-                "Performance uses MAKO FG's narrower motion search and costs less graphics time on large pictures. Quality is the same as Balanced here.") +
+                "\n=Quality: the same as Balanced here.\n=Balanced: the default.\n=Performance: a narrower search that costs less graphics time on large pictures.");
 #else
-                "Quality searches for motion in every frame and costs more graphics time. Performance searches less often; no saving from it has been measured.") +
+                "\n=Quality: searches in every frame and costs more graphics time.\n=Balanced: the default.\n=Performance: searches less often. No saving from it has been measured.");
 #endif
-                " Saved.";
             break;
         }
         case ROW_FRAME_GEN_STATUS:
@@ -1904,7 +1906,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.disabled = !avail;
             m.can_dec = avail && vk;
             m.can_inc = avail && !vk;
-            m.help = avail ? "Graphics API (PSPRECOMP_RENDERER)\nVulkan is the default where the GPU supports it. OpenGL is the fallback. Takes effect the next time the game starts."
+            m.help = avail ? "Graphics API (PSPRECOMP_RENDERER)\nWhat the game draws with.\n=Vulkan: the default where the GPU supports it. HDR and ray tracing need it.\n=OpenGL: the fallback when Vulkan makes trouble.\nTakes effect the next time the game starts."
                            : "Graphics API: Vulkan unavailable\n" + why + " OpenGL is used.";
             break;
         }
@@ -1913,7 +1915,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "VR Headset (Experimental)";
             m.value = std::string(on ? "On" : "Off") + (on != vr_on_at_start() ? "  (next start)" : ""); m.toggle = true;
             m.can_dec = on; m.can_inc = !on;
-            m.help = "VR headset (experimental)\nStill in development: expect faults. Play in a VR headset connected to this PC (SteamVR, Meta Quest Link, WiVRn or another OpenXR program). This row is here while a headset is connected. Without one the game runs in its window. Needs Vulkan.";
+            m.help = "VR headset (experimental)\nStill in development: expect faults. Play in a VR headset connected to this PC (SteamVR, Meta Quest Link, WiVRn or another OpenXR program). Without one the game runs in its window. Needs Vulkan.";
             if (*psp_vr::headset_missing()) m.help = std::string("VR headset not in use\nReason: ") + psp_vr::headset_missing() + ".";
             break;
         }
@@ -1923,7 +1925,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Comfort";
             m.value = names[i];
             m.can_dec = i > 0; m.can_inc = i < 2;
-            m.help = "Comfort: against motion sickness\nFull: the edges darken while you are moved, and view 1 does not turn or shake by itself; it follows your fighter in short dark steps. Dark Edges Only: view 1 keeps the game camera's turns and shakes. Off: no dark edges, and white flashes at full brightness.";
+            m.help = "Comfort\nAgainst motion sickness.\n=Full: the edges darken while you are moved, and view 1 does not turn or shake by itself. It follows your fighter in short dark steps.\n=Dark Edges Only: the edges darken while you are moved. View 1 keeps the game camera's turns and shakes.\n=Off: no dark edges, and white flashes at full brightness.";
             break;
         }
         case ROW_VR_HUD_SIZE: {
@@ -1955,7 +1957,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "3D Window HUD";
             m.value = on ? "Around the Screen" : "On the Screen";
             m.can_dec = on; m.can_inc = !on;
-            m.help = "HUD in view 3 and in EX Bursts\nAround the Screen: HP, Bravery and gauges hang under the screen, accessories and messages stand above it. On the Screen: where the game has them. HUD Size changes only the first.";
+            m.help = "HUD in view 3 and in EX Bursts\nWhere the HUD is in view 3 and in EX Bursts.\n=Around the Screen: HP, Bravery and gauges hang under the screen, accessories and messages stand above it.\n=On the Screen: where the game has them. HUD Size does not change it.";
             break;
         }
         case ROW_VR_RATE: {
@@ -1964,7 +1966,8 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             const int now = psp_vr::shown_rate();   // the headset may hold another one (battery saver, heat): say so
             m.value = std::to_string(hz) + " Hz" + (now && now != hz ? " (now " + std::to_string(now) + ")" : "");
             m.can_dec = psp_vr::next_rate(hz, -1) != hz; m.can_inc = psp_vr::next_rate(hz, 1) != hz;
-            m.help = "Refresh Rate\nPictures the headset shows in a second. Higher is smoother but needs more power; go lower if fights stutter. \"(now 72)\" means the headset holds its screen at 72 Hz: turn off Battery Saver in its settings (General > Power), or let it cool down.";
+            m.help = "Refresh Rate\nPictures the headset shows in a second. Higher is smoother but needs more power. Go lower if fights stutter."
+                     + (now && now != hz ? "\nThe headset holds its screen at " + std::to_string(now) + " Hz: turn off Battery Saver in its settings (General > Power), or let it cool down." : std::string());
             break;
         }
         case ROW_VR_FOVEA: {
@@ -1973,7 +1976,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Foveated Rendering";
             m.value = names[v];
             m.can_dec = v > 0; m.can_inc = v < 2;
-            m.help = "Foveated Rendering\nThe arena, the sky and effects are drawn less finely towards the edge of your view, which saves the graphics chip work. Fighters, numbers and the HUD stay sharp. High starts nearer to the middle and saves more. No effect in view 3.";
+            m.help = "Foveated Rendering\nDraws the arena, the sky and effects less finely towards the edge of your view, which saves the graphics chip work. Fighters, numbers and the HUD stay sharp. No effect in view 3.\n=High: starts nearer to the middle and saves more.";
             break;
         }
         case ROW_VR_WARP: {
@@ -1981,7 +1984,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Space Warp";
             m.value = on ? "On" : "Off"; m.toggle = true;
             m.can_dec = on; m.can_inc = !on;
-            m.help = "Space Warp\nThe game draws half of the pictures and the headset works out the others from how things move. Leaves time for a sharper picture. Effects and thin edges can shimmer, and controls answer a little later. On by itself from 90 Hz until you choose. Only in fights, not in view 3.";
+            m.help = "Space Warp\nThe game draws half of the pictures and the headset works out the others, which leaves time for a sharper picture. Thin edges can shimmer, and controls answer a little later. On by itself from 90 Hz until you choose. Not in view 3.";
             break;
         }
         case ROW_VR_DIRS: {
@@ -1989,7 +1992,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "View 2 Attacks and Dodges";
             m.value = on ? "On" : "Off"; m.toggle = true;
             m.can_dec = on; m.can_inc = !on;
-            m.help = "View 2 Attacks and Dodges\nOn: stick up attacks towards the enemy and down away from them, wherever you stand. Dodges go where you push as you see it: up is away from you. Off: attacks also count by where you push as you see it. Only in view 2.";
+            m.help = "View 2 Attacks and Dodges\nWhat the stick means in view 2.\n=On: up attacks towards the enemy and down away from them, wherever you stand. Dodges go where you push as you see it.\n=Off: attacks and dodges both go by where you push as you see it.";
             break;
         }
         case ROW_VR_MENUS: {
@@ -2005,7 +2008,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "View";
             m.value = v == 3 ? "3: 3D Window" : v == 2 ? "2: Arena" : "1: Game Camera";
             m.can_dec = v > 1; m.can_inc = v < 3;
-            m.help = "View (PSPRECOMP_XR_VIEW)\n1: Game Camera puts you where the game's own camera is. 2: Arena puts you behind your fighter, facing the target. 3: 3D Window shows the game on a floating screen, with depth; the most comfortable. EX Bursts are always shown that way.";
+            m.help = "View (PSPRECOMP_XR_VIEW)\nEX Bursts are always shown on the floating screen.\n=1: Game Camera: you are where the game's own camera is.\n=2: Arena: you stand behind your fighter, facing the target.\n=3: 3D Window: the game on a floating screen, with depth. The most comfortable.";
             break;
         }
         case ROW_ASTC_GPU: {
@@ -2029,7 +2032,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Speakers";
             m.value = s == 6 ? "5.1 Surround" : s == 2 ? "Stereo" : psp_audio_channels() == 6 ? "Auto (5.1)" : "Auto (Stereo)";
             m.can_dec = s != 0; m.can_inc = s != 6;
-            m.help = "Speakers\nAuto: 5.1 surround when the system's sound output is set to 5.1 or more, else stereo. In 5.1 the music plays in front and battle sounds come from where they happen, behind you too. Choose 5.1 only with such speakers: on others it can lose sounds. Applies at once. Saved.";
+            m.help = "Speakers\n=Auto: 5.1 surround when the system's sound output is set to 5.1 or more, else stereo.\n=Stereo: always two channels.\n=5.1 Surround: the music plays in front and battle sounds come from where they happen, behind you too. Only for real 5.1 speakers: on others sounds can be lost.";
             break;
         }
         case ROW_REVERB: {
@@ -2109,7 +2112,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = names[t];
             m.can_dec = t > 0;
             m.can_inc = t < 2;
-            m.help = "On-screen buttons (touch screens)\nAuto: shown when you touch the screen, hidden when you press a controller button. On: always. Off: never.";
+            m.help = "On-screen buttons (touch screens)\nThe game's buttons on the touch screen.\n=Auto: shown when you touch the screen, hidden when you press a controller button.\n=On: always shown.\n=Off: never shown.";
             break;
         }
         case ROW_PROMPTS: {
@@ -2119,8 +2122,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = names[std::clamp(v, 0, 5)];
             m.can_dec = v > 0;
             m.can_inc = v < 5;
-            m.help = "Button prompts\nWhich buttons the game's prompts show. Automatic follows the controller or keyboard you used last."
-                     "\nCredit: symbols drawn by VCKing101's code (Dissidia012-pc, MIT).";
+            m.help = "Button prompts\nWhich buttons the game's prompts show.\n=Automatic: those of the controller or keyboard you used last.\nCredit: symbols drawn by VCKing101's code (Dissidia012-pc, MIT).";
             break;
         }
         case ROW_LR_BUTTONS: {
@@ -2129,8 +2131,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = t ? "Triggers" : "Shoulders";
             m.can_dec = t;
             m.can_inc = !t;
-            m.help = "L and R on the controller\nShoulders: LB / RB press L and R; the triggers do what Controller Layout shows. Triggers: only LT / RT press L and R."
-                     "\nCredit: VCKing101's idea (Dissidia012-pc).";
+            m.help = "L and R on the controller\n=Shoulders: LB / RB press L and R. The triggers do what Controller Layout shows.\n=Triggers: only LT / RT press L and R.\nCredit: VCKing101's idea (Dissidia012-pc).";
             break;
         }
         case ROW_CHORD: {
@@ -2140,7 +2141,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             { const int ms = psp_ctrl_chord_ms(); m.value = (ms == 0 || ms == 70 || ms == 110) ? std::string(names[v]) : "Custom (" + std::to_string(ms) + " ms)"; }
             m.can_dec = v > 0;
             m.can_inc = v < 2;
-            m.help = "Button chord window\nHolds a face button back for a moment in battle, so that R or L pressed just after it still counts as one move (R + Cross dodge, R + Triangle dash). Off: buttons act at once. Short: 70 ms (default). Medium: 110 ms.";
+            m.help = "Button chord window\nHolds a face button back for a moment in battle, so that R or L pressed just after it still counts as one move (R + Cross dodge, R + Triangle dash).\n=Off: buttons act at once.\n=Short: 70 ms, the default.\n=Medium: 110 ms.";
             break;
         }
         case ROW_MOUSE_CAM: {
@@ -2148,7 +2149,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Mouse Camera";
             m.value = on ? "On" : "Off"; m.toggle = true;
             m.can_dec = on; m.can_inc = !on;
-            m.help = "Mouse camera\nOn: the mouse turns the camera in a fight, like the right stick, and the pointer stays in the window. Off (default): the mouse is free.";
+            m.help = "Mouse camera\nTurns the camera in a fight with the mouse, like the right stick.\n=On: the pointer stays in the window.\n=Off: the mouse is free (default).";
             break;
         }
         case ROW_VIBRATION: {
@@ -2168,8 +2169,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = v[size_t(i)].second;
             m.can_dec = i > 0;
             m.can_inc = i + 1 < int(v.size());
-            m.help = "Which controller plays\nAny Controller: every connected controller. A named controller: only that one. Keyboard Only: controllers are ignored."
-                     "\nCredit: VCKing101's idea (Dissidia012-pc).";
+            m.help = "Which controller plays\n=Any Controller: every connected controller plays.\n=Keyboard Only: controllers are ignored.\n=" + m.value + ": only this controller plays.\nCredit: VCKing101's idea (Dissidia012-pc).";
             break;
         }
         case ROW_KEYS_INFO:
@@ -2186,7 +2186,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "D-Pad in Battle";
             m.value = psp_touch_dpad_battle() ? "On" : "Off"; m.toggle = true;
             m.can_dec = psp_touch_dpad_battle(); m.can_inc = !m.can_dec;
-            m.help = "On-screen D-pad during a fight\nOff: the D-pad is hidden while you fight and comes back in menus and the pause menu. On: it always stays on the screen.";
+            m.help = "On-screen D-pad during a fight\n=Off: hidden while you fight. It comes back in menus and the pause menu.\n=On: always on the screen.";
             break;
         case ROW_TOUCH_EDIT:
             m.label = "Edit Touch Controls";
@@ -2207,8 +2207,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = mi == 2 ? "PPSSPP Compatible" : mi == 0 ? "Internet" : "LAN";
             m.can_dec = mi > 0;
             m.can_inc = mi < 2;
-            m.help = "Network\nInternet: play with anyone. LAN: players on your own network or under Direct Peers. PPSSPP Compatible: play with PPSSPP users, without tag team and rollback. Takes effect the next time Communications mode starts."
-                     "\nCredit: pad link and direct connections after VCKing101's design (Dissidia012-pc).";
+            m.help = "Network\n=Internet: play with anyone.\n=LAN: players on your own network or under Direct Peers.\n=PPSSPP Compatible: play with PPSSPP users, without tag team and rollback.\nTakes effect the next time Communications mode starts.\nCredit: after VCKing101's design (Dissidia012-pc).";
             break;
         }
         case ROW_PRO_SERVER: {
@@ -2267,7 +2266,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = g_pro.ori_port ? "On" : "Off"; m.toggle = true;
             m.can_dec = g_pro.ori_port;
             m.can_inc = !g_pro.ori_port;
-            m.help = "Use the original port\nOn: players with a public address use the game's own port numbers without the Port Offset, as on a real PSP. Off (default): the Port Offset everywhere.";
+            m.help = "Use the original port\nFor players with a public address.\n=On: the game's own port numbers without the Port Offset, as on a real PSP.\n=Off: the Port Offset everywhere (default).";
             break;
         case ROW_PRO_NICK:
             m.label = "Nickname";
@@ -2294,7 +2293,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = g_pro.ext ? "On" : "Off"; m.toggle = true;
             m.can_dec = g_pro.ext;
             m.can_inc = !g_pro.ext;
-            m.help = "Extras between two copies of this game\nOn: sync checks, the lower-lag pad link and mod pack sharing; every player must run this game. Off (default): PPSSPP players can join. Takes effect the next time Communications mode starts.";
+            m.help = "Extras between two copies of this game\nSync checks, the lower-lag pad link and mod pack sharing.\n=On: every player must run this game.\n=Off: PPSSPP players can join (default).\nTakes effect the next time Communications mode starts.";
             break;
         case ROW_PRO_RELAY:
             m.label = "Packet Relay / Infrastructure";
@@ -2322,7 +2321,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = d == PSP_NETPLAY_AUTO_DELAY ? "Auto" : std::to_string(d) + (d == 1 ? " frame" : " frames");
             m.can_dec = d > PSP_NETPLAY_AUTO_DELAY;
             m.can_inc = d < PSP_NETPLAY_MAX_DELAY;
-            m.help = "Network delay for online battles\nDelays your buttons by this many frames so the other player's input has time to arrive. Auto (default) picks it from the ping at the start of each battle. Both players should use the same value. Battles that use rollback ignore it.";
+            m.help = "Network delay for online battles\nDelays your buttons by this many frames so the other player's input has time to arrive. Both players should use the same value. Battles that use rollback ignore it.\n=Auto: picked from the ping at the start of each battle (default).";
             break;
         }
         case ROW_NET_ROLLBACK: {
@@ -2331,8 +2330,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = mode == 0 ? "Off" : mode == 2 ? "All modes" : "1-on-1";
             m.can_dec = mode > 0;
             m.can_inc = mode < 2;
-            m.help = "Rollback netcode\nHides lag by predicting the other player's buttons. 1-on-1 (default): 1-on-1 fights and Group Battle. All modes: also Tag Team and Free-for-all, which can still desync. Off: every battle waits for each player's buttons. If one of the two players in a 1-on-1 has it off, both play without it; in the other modes all players need the same setting. Takes effect the next time the game starts."
-                     "\nCredit: pad link after VCKing101's design (Dissidia012-pc).";
+            m.help = "Rollback netcode\nHides lag by predicting the other players' buttons. Takes effect the next time the game starts.\n=Off: every battle waits for each player's buttons. A 1-on-1 is then played without it on both sides.\n=1-on-1: for 1-on-1 fights and Group Battle (default).\n=All modes: also for Tag Team and Free-for-all, which can still desync. All players there need the same setting.\nCredit: pad link after VCKing101's design (Dissidia012-pc).";
             break;
         }
         case ROW_NET_STATUS:
@@ -2386,8 +2384,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "RetroAchievements";
             m.value = on ? "On" : "Off"; m.toggle = true;
             m.can_dec = on; m.can_inc = !on;
-            m.help = "RetroAchievements\nEarn this game's achievements from retroachievements.org with your account there. Casual mode only: the site's rule for games like this one. "
-                     "Achievements pause in Tag Team, Free-for-all and Training, in online fights with rollback, after a cheat and with code mods. Nothing is sent before you log in. Saved.";
+            m.help = "RetroAchievements\nEarn this game's achievements with your retroachievements.org account (casual mode only). Nothing is sent before you log in.\n=On: they pause in Tag Team, Free-for-all and Training, in online fights with rollback, after a cheat and with code mods.";
             break;
         }
         case ROW_ACH_USER:
@@ -2399,7 +2396,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Password";
             m.value = g_ach_user.empty() ? "enter the user name first" : "enter to log in";
             m.disabled = g_ach_user.empty();
-            m.help = "RetroAchievements password\nPress Cross to type it: this logs you in. The password is not saved; the game keeps a login token in retroachievements.key next to settings.ini. With cloud sync on, your other devices are logged in too.";
+            m.help = "RetroAchievements password\nPress Cross to type it: this logs you in. The password is not saved: the game keeps a login token in retroachievements.key next to settings.ini. With cloud sync on, your other devices are logged in too.";
             break;
         case ROW_ACH_LOGOUT:
             m.label = "Log Out";
@@ -2425,7 +2422,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = save_name ? "Save Name" : "Discord Name";
             m.can_dec = save_name;
             m.can_inc = !save_name;
-            m.help = "Name shown on the spectator site\nDiscord Name: your Discord display name while Discord is running, otherwise the save name. Save Name: the player name of your save; your Discord name is never sent.";
+            m.help = "Name shown on the spectator site\n=Discord Name: your Discord display name while Discord is running, otherwise the save name.\n=Save Name: the player name of your save. Your Discord name is never sent.";
             break;
         }
         case ROW_SPEC_RANK: {
@@ -2433,7 +2430,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Rank Notifications";
             m.value = rm == 0 ? "Normal" : rm == 1 ? "All Changes" : "Off";
             m.can_dec = rm > 0; m.can_inc = rm < 2;
-            m.help = "Rank notifications\nTells you in the menus after a match when your rank on the spectator site changed. Normal: every rank up, and drops only from the top 20. All Changes: every change.";
+            m.help = "Rank notifications\nTells you in the menus after a match when your rank on the spectator site changed.\n=Normal: every rank up, and drops only from the top 20.\n=All Changes: every change.\n=Off: never.";
             break;
         }
         case ROW_SPEC_BG: {
@@ -2444,7 +2441,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
 #if defined(__ANDROID__)
             m.help = "Notify me when the game is closed\nChecks your rank every 15 to 30 minutes in the background and posts a notification when it changes. Asks once for the notification permission. Only the spectator server is contacted.";
 #else
-            m.help = "Notify me when the game is closed\nInstalls a small helper that checks your rank at login and every 20 minutes, and shows a desktop notification when it changes. Only the spectator server is contacted. Not shown in Steam Deck Game Mode. Turning this off removes the helper.";
+            m.help = "Notify me when the game is closed\nA small helper checks your rank at login and every 20 minutes and shows a desktop notification when it changes, but not in Steam Deck Game Mode. It contacts only the spectator server. Turning this off removes it.";
 #endif
             break;
         }
@@ -2466,7 +2463,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         case ROW_SPEC_DISCORD_LINK:
             m.label = "Link My Discord";
             m.value = psp_spectate_cfg::discord_link_state();
-            m.help = "Link my Discord to my matches\nMakes all your installs count as one player on the spectator site and lets you sign in there with Discord. You sign in once on each install, with a link or QR code. Only your Discord user id is read, and it is stored hashed.";
+            m.help = "Link my Discord to my matches\nAll your installs count as one player on the spectator site, and you can sign in there with Discord. Sign in once on each install, with a link or QR code. Only your Discord user id is read, and it is stored hashed.";
             break;
         case ROW_SPEC_WEB:
             m.label = "Manage My Matches on the Web";
@@ -2488,7 +2485,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = psp_cloud_svc::provider_name(g_cloud.provider);
             m.can_dec = g_cloud.provider != psp_cloud_svc::Provider::Off;
             m.can_inc = g_cloud.provider != psp_cloud_svc::Provider::Google;
-            m.help = "Keep saves in step between devices\nFolder: a folder another program syncs (Syncthing, OneDrive, a NAS). WebDAV: a server such as Nextcloud. Google Drive: a folder in your Drive. The Saves page shows the status and keeps a backup of every save a sync replaced.";
+            m.help = "Keep saves in step between devices\nThe Saves page shows the status and keeps a backup of every save a sync replaced.\n=Folder: a folder another program syncs (Syncthing, OneDrive, a NAS).\n=WebDAV: a server such as Nextcloud.\n=Google Drive: a folder in your Drive.";
             break;
         case ROW_CLOUD_FOLDER:
             m.label = "Sync Folder";
@@ -2529,7 +2526,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Sync Automatically";
             m.value = g_cloud.auto_sync ? "On" : "Off"; m.toggle = true;
             m.can_dec = g_cloud.auto_sync; m.can_inc = !g_cloud.auto_sync;
-            m.help = "Automatic sync\nOn: syncs when the game starts and a few seconds after each save. Off: only with Sync Now.";
+            m.help = "Automatic sync\n=On: syncs when the game starts and a few seconds after each save.\n=Off: only with Sync Now.";
             break;
         case ROW_CLOUD_REPLAYS:
             m.label = "Include Replays";
@@ -2582,8 +2579,8 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = gpu_trim(nm, 30) + (cur != psp_gpu::selected() ? "  (next start)" : "");
             m.can_dec = idx > 0;
             m.can_inc = idx + 1 < int(ids.size());
-            m.help = (psp_gpu::bundled() ? std::string("GPU Driver\nSystem default is the headset's own graphics driver. Turnip is a free one that comes with this app and does the same work faster. If it crashes, the game goes back to the headset's own. Takes effect the next time the game starts.")
-                : std::string() + "GPU driver (PSPRECOMP_GPU_DRIVER)\nThe Vulkan driver the game uses. System default is the phone's own. The others are community builds that can be faster or add features such as ray tracing, and can also draw wrongly. Needs Graphics API: Vulkan. If a driver crashes, the game goes back to the system one. Takes effect the next time the game starts.")
+            m.help = (psp_gpu::bundled() ? std::string("GPU Driver\nIf one crashes, the game goes back to the headset's own. Takes effect the next time the game starts.\n") + (idx > 0 ? "Turnip: a free driver that comes with this app and does the same work faster." : "System default: the headset's own graphics driver.")
+                : std::string() + "GPU driver (PSPRECOMP_GPU_DRIVER)\nThe Vulkan driver the game uses. If one crashes, the game goes back to the system's. Needs Graphics API: Vulkan. Takes effect the next time the game starts.\n" + (idx > 0 ? "A community build: can be faster or add ray tracing, and can also draw wrongly." : "System default: the phone's own driver."))
                 + full + (psp_gpu::crashed(cur) ? std::string("\nThis driver crashed or drew a wrong picture last time. Choose it again to retry.") : std::string());
             break;
         }
@@ -2604,9 +2601,9 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
                 m.can_dec = i > 0;
                 m.can_inc = i + 1 < int(cat.size());
             }
-            m.help = "Download a GPU driver\nLeft / right browse the drivers made for this phone's graphics chip. Cross downloads the one shown and selects it for the next start. Try the newest first."
+            m.help = "Download a GPU driver\nLeft / right browse the drivers made for this phone's graphics chip. Cross downloads the one shown and selects it for the next start."
                 + (cat.empty() ? std::string() : "\nFrom github.com/" + cat[size_t(std::min(std::max(g_gpu_get_idx, 0), int(cat.size()) - 1))].repo)
-                + "\nCredit: Mesa (Turnip, FreePVR and PanVK are built from it), bylaws (libadrenotools)."
+                + "\nCredit: Mesa, bylaws (libadrenotools)."
                 + (st.text.empty() ? std::string() : "\n" + st.text);
             break;
         }
@@ -2615,7 +2612,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Add From File";
             m.value = g_gpu_picking ? "choosing..." : "Choose file";
             m.disabled = st.state == psp_gpu::Status::Busy;
-            m.help = "Add a GPU driver from a file\nChoose a driver package (.zip or .adpkg.zip, the kind Dolphin, Winlator and other emulators use) on this device. It is selected for the next start. It must be made for this phone's graphics chip; only use files from people you trust."
+            m.help = "Add a GPU driver from a file\nChoose a driver package (.zip or .adpkg.zip, as for Dolphin or Winlator) made for this phone's graphics chip. It is selected for the next start. Only use files from people you trust."
                 + (st.text.empty() ? std::string() : "\n" + st.text);
             break;
         }
@@ -2623,8 +2620,8 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Compare Drivers";
             m.value = g_cmp_dl.on ? "Downloading " + std::to_string(g_cmp_dl.at) + " of " + std::to_string(g_cmp_dl.list.size()) : "Start";
             m.disabled = !g_cmp_dl.on && (psp_gpu::status().state == psp_gpu::Status::Busy || (g_gpu_inst.empty() && psp_gpu::catalog().empty()));
-            m.help = "Compare drivers\nPlays the same test battle with the phone's own driver and every installed one, and can download the newest ones first. Then shows how fast each was and offers the best. "
-                     "Measured at your graphics quality, without ray tracing. Keep the phone plugged in.";
+            m.help = "Compare drivers\nPlays the same test battle with the phone's own driver and every installed one, shows how fast each was and offers the best. Can download the newest ones first. "
+                     "Uses your graphics quality, without ray tracing. Keep the phone plugged in.";
             break;
         case ROW_GPU_DEL: {
             const std::string cur = gpu_choice();
@@ -2669,7 +2666,14 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             if (g_quality == PSP_Q_AUTO) m.value += std::string(" (") + quality_name(quality_level()) + ")";
             if (quality_changed()) m.value += ", custom";
             m.can_dec = g_quality > PSP_Q_AUTO; m.can_inc = g_quality < PSP_Q_ULTRA;
-            m.help = "Quality\nSets render scale, anti-aliasing, texture filtering, shadows, reflections and the stage effects together. Automatic picks by your graphics chip, processor, memory and screen, then learns from your fights and changes between them, never during one. Battery Saver turns effects off and caps the game at 30 fps. Every row can still be changed by itself (\"custom\"); choosing a quality again takes those changes back.";
+            m.help = std::string("Quality\nSets the resolution, textures, shadows, reflections and stage effects together.")
+                     + "\n=Automatic: picks what suits this device, then learns from your fights. It never changes during one."
+                       "\n=Battery Saver: effects off and 30 fps, for the longest play time."
+                       "\n=Low: 2x resolution and simple stage effects, for older graphics chips."
+                       "\n=Medium: up to 3x resolution and light shadows, for handhelds and phones."
+                       "\n=High: up to 4x resolution, reflections and ray tracing, for graphics cards."
+                       "\n=Ultra: up to 6x resolution and every effect at its highest, for fast graphics cards."
+                     + (quality_changed() ? "\nCustom: you changed some of its rows. Choosing a quality again takes that back." : "");
             break;
         }
         case ROW_BENCH: {
@@ -2761,7 +2765,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Offer a report after a crash";
             m.value = g_crash_ask ? "On" : "Off"; m.toggle = true;
             m.can_dec = g_crash_ask; m.can_inc = !g_crash_ask;
-            m.help = "Offer a bug report after a crash\nIf the game crashed or froze last time, the next start asks whether to send a bug report with that run's logs. Nothing is sent unless you say Yes.";
+            m.help = "Offer a bug report after a crash\n=On: if the game crashed or froze, the next start asks whether to send a bug report with that run's logs. Nothing is sent unless you say Yes.\n=Off: never asks.";
             break;
         case ROW_REP_FILES: {
             const auto fl = psp_report::preview(g_rep_dump);
@@ -2770,7 +2774,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             for (const auto& f : fl) { tot += f.size; names += (names.empty() ? "" : ", ") + f.name; }
             m.label = "Files to send";
             m.value = std::to_string(fl.size()) + " files";
-            m.help = "What will be sent (before compression, " + std::to_string(tot >> 20) + " MB): " + names + ".\nYour user name and home folder are replaced by ~. Passwords and cloud sync settings are never included. The issue text and the linked files are public on GitHub.";
+            m.help = "Files to send\nYour user name and home folder are replaced by ~. Passwords and cloud sync settings are never included. The issue text and the linked files are public on GitHub.\n" + std::to_string(tot >> 20) + " MB before compression: " + names + ".";
             break;
         }
         case ROW_REP_SEND: {
@@ -2807,9 +2811,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Vertical Sync";
             m.value = v == 2 ? "VRR" : v ? "On" : "Off";
             m.can_dec = v > 0; m.can_inc = v < 2;
-            m.help = "Vertical sync\nOn: no tearing. VRR: for a FreeSync, G-Sync or HDMI VRR screen, needs Display on Fullscreen; the battle "
-                     "stays just under the screen's rate for the lowest delay without tearing. "
-                     "Off: the lowest delay, but the picture can tear.";
+            m.help = "Vertical sync\n=On: no tearing.\n=VRR: for a FreeSync, G-Sync or HDMI VRR screen, with Display on Fullscreen. Battles stay just under the screen's rate: the lowest delay without tearing.\n=Off: the lowest delay, but the picture can tear.";
             break;
         }
         case ROW_FPS_MENUS: {
@@ -2851,7 +2853,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             char sz[48];
             const double mb = double(psp_keeplogs_size()) / (1024.0 * 1024.0);
             std::snprintf(sz, sizeof sz, "%.2f MB", mb);
-            m.help = std::string("Keep all logs (debug)\nOff: only the logs of the last two runs are kept. On: every run's log is compressed into the logs folder and never deleted automatically. The folder now holds ") + sz + ".";
+            m.help = std::string("Keep all logs (debug)\nThe logs folder now holds ") + sz + ".\n=Off: only the logs of the last two runs are kept.\n=On: every run's log is compressed and never deleted automatically.";
             break;
         }
         case ROW_FX: {
@@ -2878,7 +2880,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Spread HUD";
             m.value = names[pos];
             m.can_dec = pos > 0; m.can_inc = pos < 2;
-            m.help = "Ultrawide HUD layout (PSPRECOMP_WIDE_HUD)\nOn: in battle your side of the HUD moves to the left edge and the opponent's to the right. HP Bars Centred: portraits, HP and Bravery stay in the middle and only the top of the HUD spreads. Off: the whole HUD stays in the middle.";
+            m.help = "Ultrawide HUD layout (PSPRECOMP_WIDE_HUD)\nWhere the HUD is on a wide screen.\n=On: your side moves to the left edge and the opponent's to the right.\n=HP Bars Centred: portraits, HP and Bravery stay in the middle and only the top of the HUD spreads.\n=Off: the whole HUD stays in the middle.";
             break;
         }
         case ROW_WIDE_HUD_AMT: {
@@ -2902,7 +2904,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Target Ring";
             m.value = on ? "On" : "Off"; m.toggle = true;
             m.can_dec = on; m.can_inc = !on;
-            m.help = "Target ring (PSPRECOMP_LOCK_RING)\nMarks your target with a ring that stands in the scene and grows as you get closer. Off: the game's flat crosshair.";
+            m.help = "Target ring (PSPRECOMP_LOCK_RING)\nHow your target is marked.\n=On: a ring that stands in the scene and grows as you get closer.\n=Off: the game's flat crosshair.";
             break;
         }
         case ROW_TALL: {
@@ -2910,7 +2912,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Tall Screen";
             m.value = on ? "On" : "Off"; m.toggle = true;
             m.can_dec = on; m.can_inc = !on;
-            m.help = "Tall screen layout (PSPRECOMP_TALL_SCREEN)\nFor a nearly square screen, such as an opened folding phone. On: the picture fills the screen and the touch controls use their own layout. Off: the 16:9 picture in the middle. Needs the touch controls.";
+            m.help = "Tall screen layout (PSPRECOMP_TALL_SCREEN)\nFor a nearly square screen, such as an opened folding phone. Needs the touch controls.\n=On: the picture fills the screen and the touch controls use their own layout.\n=Off: the 16:9 picture in the middle.";
             break;
         }
         case ROW_SOFT: {
@@ -2934,7 +2936,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Anti-Aliasing";
             m.value = v == POST_AA_SMAA ? "SMAA" : v == POST_AA_FXAA ? "FXAA" : "Off";
             m.can_dec = v > 0; m.can_inc = v < POST_AA_SMAA;
-            m.help = "Post-process anti-aliasing (PSPRECOMP_POST_AA)\nSmooths jagged edges. FXAA is cheap but softens the whole picture. SMAA keeps textures and the HUD crisp for a little more GPU time.";
+            m.help = "Post-process anti-aliasing (PSPRECOMP_POST_AA)\nSmooths jagged edges.\n=FXAA: cheap, but softens the whole picture.\n=SMAA: keeps textures and the HUD crisp for a little more GPU time.";
             break;
         }
         case ROW_SHARP: {
@@ -2963,7 +2965,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = !avail ? "Unavailable" : on ? (enc == 1 ? "On (scRGB)" : enc == 2 ? "On (HDR10)" : enc == 3 ? "On (panel)" : "On (waiting)") : "Off";
             m.disabled = !avail;   // greyed out, the reason is in the description
             m.can_dec = avail && on; m.can_inc = avail && !on;
-            m.help = avail ? "HDR output (PSPRECOMP_HDR)\nOn an HDR display, glowing effects (spells, beams, sparks) get brighter than white. Everything else keeps its normal look. Turn on HDR in your system's display settings first (not needed on Android). On by default when an HDR display is detected."
+            m.help = avail ? "HDR output (PSPRECOMP_HDR)\nOn an HDR display, glowing effects (spells, beams, sparks) get brighter than white. Everything else keeps its normal look. Turn on HDR in your system's display settings first (not needed on Android)."
                            : std::string("HDR output: unavailable\n") + (g_psp_hdr.reason ? g_psp_hdr.reason() : "Needs the Vulkan renderer.");
             break;
         }
@@ -3005,7 +3007,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.disabled = !live || locked;
             m.can_dec = live && !locked && !autop; m.can_inc = live && !locked && (autop || v < (pk ? 4000 : 1000));
             m.help = !live ? "Only applies while HDR Output is on." : locked ? "HDR peak brightness\nWhat this screen reports. The game uses its full brightness for highlights." : pk ? "HDR peak brightness (PSPRECOMP_HDR_PEAK)\nThe brightest level highlights reach, in nits. Auto uses what your display reports. In the test picture, raise it only until the diamond in the middle patch vanishes. Saved."
-                   : "HDR paper white (PSPRECOMP_HDR_PAPER)\nHow bright ordinary white (the HUD, menus) is, in nits. Auto follows your system. Raise it in a bright room: the left patch of the test picture is this white. Higher values leave less room for glowing effects. Saved.";
+                   : "HDR paper white (PSPRECOMP_HDR_PAPER)\nHow bright ordinary white (the HUD, menus) is, in nits. Auto follows your system. Raise it in a bright room; higher values leave less room for glowing effects. The left patch of the test picture is this white. Saved.";
             hdr_help(m.help);
             break;
         }
@@ -3037,7 +3039,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.can_dec = usable; m.can_inc = usable;   // loops
             m.help = !psp_rt_available() ? std::string("Shadow softness: unavailable\n") + psp_rt_unavailable_reason()
                    : psp_rt_quality() < 2 ? "Shadow softness: needs Ray-Traced Shadows set to Medium or High."
-                   : "Shadow softness (PSPRECOMP_RT_SOFT)\nHow wide the light is for ray-traced shadows. A wider light gives softer edges; Sharp is almost a point light. Firm is the default.";
+                   : "Shadow softness (PSPRECOMP_RT_SOFT)\nHow wide the light is for ray-traced shadows. A wider light gives softer edges.\n=Sharp: almost a point light.\n=Firm: the default.";
             break;
         }
         case ROW_RT: {
@@ -3048,7 +3050,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = k_rq[v];
             m.disabled = !avail;
             m.can_dec = v > 0; m.can_inc = avail && v < 3;
-            m.help = avail ? "Ray-traced shadows (PSPRECOMP_VK_RT)\nShadows traced against the scene's real geometry, so objects shadow each other and the stage. Low has hard edges. Medium and High have soft edges and cost more GPU time. Replaces Contact Shadows."
+            m.help = avail ? "Ray-traced shadows (PSPRECOMP_VK_RT)\nShadows traced against the scene's real geometry, so objects shadow each other and the stage. Replaces Contact Shadows.\n=Low: hard edges.\n=Medium: soft edges, more GPU time.\n=High: soft edges, the most GPU time."
                            : std::string("Ray-traced shadows: unavailable\n") + psp_rt_unavailable_reason();
             break;
         }
@@ -3060,7 +3062,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = k_rrq[v];
             m.disabled = !avail;
             m.can_dec = v > 0; m.can_inc = avail && v < 3;
-            m.help = avail ? "Ray-traced reflections (PSPRECOMP_VK_RT_REFL)\nFloors mirror the whole scene, including what is off screen or behind a fighter. Low reflects solid geometry only. Medium adds spells and beams (see Effect Reflections). High also smooths the edges and costs the most GPU time. Replaces Reflections."
+            m.help = avail ? "Ray-traced reflections (PSPRECOMP_VK_RT_REFL)\nFloors mirror the whole scene, including what is off screen or behind a fighter. Replaces Reflections.\n=Low: solid geometry only.\n=Medium: spells and beams too (see Effect Reflections).\n=High: spells and beams too, with smooth edges. Costs the most GPU time."
                            : std::string("Ray-traced reflections: unavailable\n") + psp_rt_unavailable_reason();
             break;
         }
@@ -3074,7 +3076,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.can_inc = usable && psp_rt_char_shadows() < 2;
             m.help = !psp_rt_available() ? std::string("Character shadows: unavailable\n") + psp_rt_unavailable_reason()
                    : psp_rt_quality() == 0 ? "Character shadows: needs Ray-Traced Shadows on."
-                   : "Character shadows (PSPRECOMP_RT_CHAR_SHADOWS)\nRay-traced shadows on the fighters. Off: none, the fighters keep the shading of their textures. Soft: the stage's shadows fall on them and their own body shades them lightly. Sharp: hard shadows, exactly like the stage.";
+                   : "Character shadows (PSPRECOMP_RT_CHAR_SHADOWS)\nRay-traced shadows on the fighters.\n=Off: none. The fighters keep the shading of their textures.\n=Soft: the stage's shadows fall on them and their own body shades them lightly.\n=Sharp: hard shadows, exactly like the stage.";
             break;
         }
         case ROW_RT_REFL_FX: {
@@ -3101,7 +3103,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "HUD Resolution";
             m.value = v <= 0 ? std::string("Same as 3D") : v >= 100 ? std::string("Full") : std::to_string(v) + "%";
             m.can_dec = v > 0; m.can_inc = v < 100;
-            m.help = "HUD resolution (PSPRECOMP_HUD_SCALE)\nHow sharp the text, numbers and gauges of a fight are when the 3D is drawn smaller than the window. Full matches the window. 50% and 75% cost less. Same as 3D is the fastest, and blurry at a low Render Scale.";
+            m.help = "HUD resolution (PSPRECOMP_HUD_SCALE)\nHow sharp the text, numbers and gauges of a fight are when the 3D is drawn smaller than the window.\n=Full: as sharp as the window.\n=50%|75%: a little softer, and costs less.\n=Same as 3D: the fastest, and blurry at a low Render Scale.";
             break;
         }
         case ROW_UPSCALE: {
@@ -3110,7 +3112,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Upscale Filter";
             m.value = names[v];
             m.can_dec = v > 0; m.can_inc = v < 3;
-            m.help = "Upscale filter (PSPRECOMP_UPSCALE)\nHow the picture is stretched to the window. Sharp Bilinear keeps pixels crisp. Bicubic is smoother. FSR 1 upscales and sharpens, and works best with Render Scale 2x or more.";
+            m.help = "Upscale filter (PSPRECOMP_UPSCALE)\nHow the picture is stretched to the window.\n=Bilinear: plain and cheap.\n=Sharp Bilinear: keeps pixels crisp.\n=Bicubic: smoother.\n=FSR 1: upscales and sharpens. Works best with Render Scale 2x or more.";
             break;
         }
         case ROW_FSR_SHARP: {
@@ -3272,6 +3274,30 @@ bool peel(std::string& text, const char* phrase) {
 }
 // The description as the panel shows it: the environment variable names go from the title, and the "Saved." / "This session only." /
 // "Takes effect ..." sentences become a small chip next to it.
+// A line "=Name: text" of a description is about one option of the row: only the chosen one's is shown (value = "Name", or "Name" and more behind a
+// space, comma or bracket; the longest name wins). "=Low|Medium: text" is for both.
+std::string option_text(const std::string& help, const std::string& value) {
+    std::string out, best; size_t len = 0;
+    for (size_t a = 0; a <= help.size();) {
+        const size_t nl = std::min(help.find('\n', a), help.size());
+        const std::string line = help.substr(a, nl - a);
+        a = nl + 1;
+        const size_t colon = line.find(": ");
+        if (line.empty() || line[0] != '=' || colon == std::string::npos) { if (nl != help.size() || !line.empty()) out += (out.empty() ? "" : "\n") + line; continue; }
+        const size_t at = out.size();
+        for (size_t b = 1; b < colon;) {
+            const size_t e = std::min(line.find('|', b), colon);
+            const std::string name = line.substr(b, e - b);
+            b = e + 1;
+            if (name.size() <= len || value.compare(0, name.size(), name) != 0) continue;
+            if (value.size() > name.size() && !std::strchr(" ,(:", value[name.size()])) continue;
+            len = name.size(); best = "\n" + name + line.substr(colon);
+        }
+        if (out.find('\x01') == std::string::npos) out.insert(at, 1, '\x01');   // where the options' line goes
+    }
+    if (const size_t at = out.find('\x01'); at != std::string::npos) out.replace(at, 1, best);
+    return out;
+}
 void polish_help(std::string& help, std::string& badge) {
     const size_t nl = help.find('\n');
     std::string title = nl == std::string::npos ? std::string() : help.substr(0, nl);
@@ -3376,6 +3402,7 @@ std::vector<psp_sddialog::SetRow> make_set_rows() {
             const size_t sp = o.value.find(' ');
             if (sp != std::string::npos) o.value = o.value.substr(0, sp);
         }
+        o.help = option_text(o.help, m.value);
         polish_help(o.help, o.badge);
         cost_of(r, o.cost);
         if (r >= ROW_PICK0 && r <= ROW_PICK_END) if (const size_t k = size_t(r - ROW_PICK0); k < g_pick_items.size()) pick_picture(g_pick_items[k].id, &o);

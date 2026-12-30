@@ -18,13 +18,13 @@ Controls
 
 Layout: a category sidebar (Display, Graphics, Image, Effects, Controls (touch screens only), Network, Saves (the save manager:
 [savedata.md](savedata.md)), Cloud, Mods, System, Drivers (Android), Debug), the rows of the category (some open a sub-menu: Image > HDR, Effects > Ray Tracing), and a description of the selected row below.
-The description shows four whole lines and never scrolls by itself (about 7 of 8 descriptions fit); when there is more, a mark shows and Triangle / I / a tap opens the panel upward over the list
+The description shows four whole lines and never scrolls by itself (all of the menu's own fit, except the licences and lists of files); when there is more, a mark shows and Triangle / I / a tap opens the panel upward over the list
 (the same again closes it, so does moving to another row). Settings are saved by default, so only the exceptions get a chip next to the
 title: **Next start** (restart the game to apply) or **This session**.
 
 The footer names the pad button or key for the selected row and what it does there (Open, Edit, Switch, Select; Change only on rows
 with a value), with the pad's own glyphs: shapes on a PSP / PlayStation pad, letters on Xbox / Nintendo (Controls > Button Prompts).
-Every plain On / Off row is drawn as a switch (`MenuRow::toggle`; Confirm or left / right flips it); rows with more values keep the arrows. Descriptions never name a button. Writing one: what the option does and when to change it, in plain words, four lines (about 350 characters) at most; no file names, setting keys, log tags or "Saved" (saving is the rule), and a credit is one short line. Rows are 15.5 units high on pad / keyboard / mouse and 18.5 on touch.
+Every plain On / Off row is drawn as a switch (`MenuRow::toggle`; Confirm or left / right flips it); rows with more values keep the arrows. Descriptions never name a button. Writing one: what the option does and when to change it, in plain words, four lines (about 300 characters) at most, never a list of what every option means: put each option on a line of its own, `\n=High: text` (`\n=Low|Medium: text` for two), and the panel shows only the chosen one's (`option_text`, psp_settings.cpp; `settings_fg` in ctest measures every row with every option); no file names, setting keys, log tags or "Saved" (saving is the rule), and a credit is one short line. Rows are 15.5 units high on pad / keyboard / mouse and 18.5 on touch.
 
 Questions that cannot be undone use one dialog with the action on the button and the safe choice last and pre-selected:
 Reset / Keep (both resets), Delete / Keep (Delete My Shared Matches), Apply / Cancel (a cheat), Quit / Stay (Quit Game).
@@ -188,7 +188,8 @@ the ~60 fps animation / scale auto-drop (no frame timing taken), held-button lea
 - **Title screen**: NEW GAME / LOAD GAME / EXTRAS and the bar nodes move up 16 (entry 0 of `menu/en/menu_lpk_title_seq_0.bin`)
   and Settings takes EXTRAS' place. The game keeps three rows; "Settings selected" keeps its cursor on EXTRAS and moves the game's
   own bar and hand (the selection instance, whose origin is the selected row's node) onto the fourth row, and Up / Down in and
-  out of it are handed to the game's own moves so its sounds and animations play. The label is drawn in Crimson Text SemiBold
+  out of it are handed to the game's own moves so its sounds and animations play. The entrance is an animation of its own (nodes
+  3018 to 4078 of the same entry): its rows move up too, and Settings comes in after EXTRAS. The label is drawn in Crimson Text SemiBold
   small capitals; its underline is a copy of another row's underline from the game's own picture (`ge_draw_set_game_layer_copies`).
 - **Title word**: "RECOMPILED" under the logo's 012 (`draw_title_word`, `MenuLayer::logo_word`): dark metal letters with a gold rim, a blade on each side, a
   wipe when the rows appear and a glint every 8 s. Light letters when a texture pack's title is dark. Not drawn in a headset. `PSPRECOMP_TITLE_WORD=0` removes it.

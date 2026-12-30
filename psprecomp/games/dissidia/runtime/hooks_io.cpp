@@ -980,8 +980,9 @@ void ensure_built(const std::string& host_info_path) {
         rest.assign(order.begin() + 1, order.end());
     }
     static const PspModOption kScenes{"NT Intro and Victory Scenes",
-        "On: Dissidia NT's animations and camera in the intro, victory and defeat scenes of the fighters you have an NT mod of, also while its model "
-        "is turned off, and online of those another player of the match has one of. Off: the original scenes, except online for the fighters that a player who has this on brings.",
+        "Intro, victory and defeat scenes of the fighters you have an NT mod of, also while its model is turned off."
+        "\n=On: with Dissidia NT's animations and camera. Online also for the fighters another player has them for."
+        "\n=Off: the original scenes, except online for the fighters that a player who has this on brings.",
         "nt_scenes", true};
     const char* scenes_env = ENV_HOT("PSPRECOMP_NT_SCENES");
     const bool scenes_on = g_scenes_on = !retail_gate() && (scenes_env && scenes_env[0] ? scenes_env[0] != '0' : psp_mod_option_on(kScenes));
@@ -1052,10 +1053,10 @@ void ensure_built(const std::string& host_info_path) {
     {   // far-distance stand-ins: a replacement fighter model with a .lod file next to it (tools/model_lod.py) is drawn as the retail
         // model while the fighter is small on screen (psp_model_lod.h). Settings > Mods row only when one is installed.
         static const PspModOption kLodOpt{"HD Models: Simple When Far",
-            "On: a far-away fighter with an HD model is drawn with its original model, which is much faster. Off: always the HD model.",
+            "How a far-away fighter with an HD model is drawn.\n=On: with its original model, which is much faster.\n=Off: always with the HD model.",
             "model_lod", true};
         static const PspModOption kRaysOpt{"HD Models: Original Model Shadows",
-            "On: ray-traced shadows and reflections of a fighter with an HD model use its original model, which is much faster. The fighter itself stays the HD model. Off: they use the HD model.",
+            "Ray-traced shadows and reflections of a fighter with an HD model. The fighter itself stays the HD model.\n=On: made from the original model, which is much faster.\n=Off: made from the HD model.",
             "model_lod_rays", true};
         static bool lod_reg = false;
         for (const auto& o : g_mods.overrides()) {

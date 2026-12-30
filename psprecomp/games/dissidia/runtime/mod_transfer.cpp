@@ -1013,11 +1013,10 @@ void dissidia_transfer_register() {
         if (job == "receive") in.status = status;   // one for all
         psp_settings_add_mod_installer(in);
     };
-    const char* const send_help = "Send mods to another device\nThe other device (PC, handheld or phone, on the same network) opens Settings > Mods > Share Mods and receives. Both show a code; "
-                                  "confirm it on both when it is the same. The copy is encrypted, and files that are already the same are not sent again. Left / right picks what to send. "
-                                  "Loose files in the mods folder belong to no mod and are not sent.";
-    add("receive", "Receive", "Receive mods from another device\nThe other device (PC, handheld or phone, on the same network) opens Settings > Mods > Share Mods and picks what to send. Both show a code; "
-                              "confirm it on both when it is the same. The copy is encrypted. A mod of the same name here is replaced, one that is off here stays off. Takes effect the next time the game starts.");
+    const char* const send_help = "Send mods to another device\nThe other device (PC, handheld or phone, on the same network) opens this row and picks Receive. Both show a code: "
+                                  "confirm it on both when it is the same. Left / right picks what to send. Loose files in the mods folder are not sent.";
+    add("receive", "Receive", "Receive mods from another device\nThe other device (PC, handheld or phone, on the same network) opens this row and picks what to send. Both show a code: "
+                              "confirm it on both when it is the same. A mod of the same name here is replaced. Takes effect the next time the game starts.");
     add("send:", "Send all that are on", send_help);
     const fs::path mods = fs::u8path(dissidia_mods_dir());
     std::vector<std::pair<std::string, std::string>> one;   // shown, what

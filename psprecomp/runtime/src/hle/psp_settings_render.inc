@@ -355,7 +355,12 @@ struct SettingsDraw {
         if (V.help_key_ != key) {
             V.help_key_ = key;
             V.help_open_ = false;
-            V.help_lines_ = text.empty() ? std::vector<std::string>() : wrap_text(P, body, 8.2f * fs, text, d.w - 28.f, 60);
+            V.help_lines_.clear();
+            for (size_t a = 0; a < text.size();) {   // every line of the text starts a line of the panel
+                const size_t e = std::min(text.find('\n', a), text.size());
+                if (e > a) for (std::string& l : wrap_text(P, body, 8.2f * fs, text.substr(a, e - a), d.w - 28.f, 60)) V.help_lines_.push_back(std::move(l));
+                a = e + 1;
+            }
         }
         V.help_more_ = float(V.help_lines_.size()) * DETAIL_LINE_H * fs > d.h - DETAIL_BODY_Y - 2.f;
         if (!V.help_more_) V.help_open_ = false;

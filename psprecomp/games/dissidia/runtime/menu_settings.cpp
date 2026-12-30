@@ -685,6 +685,12 @@ bool edit_title_seq(std::vector<uint8_t>& pak) {
     uint8_t* e = pak.data() + (p - pak.data());
     struct Node { int off; int16_t x, y; };
     static const Node nodes[] = {
+        // the entrance (its own animation): labels, then lines
+        {3018, 454, 224}, {3058, 438, 224}, {3118, 438, 224}, {3158, 438, 224}, {3222, 440, 240}, {3262, 424, 240}, {3322, 424, 240}, {3362, 424, 240}, {3426, 411, 256}, {3466, 395, 256},
+        {3530, 396, 230}, {3570, 396, 230}, {3630, 396, 230}, {3670, 396, 230}, {3734, 380, 246}, {3774, 380, 246}, {3834, 380, 246}, {3874, 380, 246},
+        {3938, 364, 262}, {3978, 364, 262}, {4038, 364, 262}, {4078, 364, 262},
+        // the menu: rows, their lines, the rows again
+        {4450, 471, 224}, {4978, 396, 230}, {5018, 396, 230}, {5082, 380, 246}, {5122, 380, 246}, {5186, 364, 262}, {5226, 364, 262},
         {4490, 455, 224}, {4550, 455, 224}, {4590, 455, 224}, {5498, 455, 224}, {5538, 455, 224}, {4654, 455, 240},
         {4694, 439, 240}, {4754, 439, 240}, {4794, 439, 240}, {5602, 439, 240}, {5642, 439, 240}, {4858, 439, 256},
         {4898, 423, 256}, {5706, 423, 256}, {5746, 423, 256},
@@ -868,6 +874,7 @@ void title_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     };
     float x2, y2, x1, y1;
     if (!origin(row2, 423.f, 240.f, &x2, &y2)) return;
+    if (y2 < 238.f) return;   // the entrance: the first two rows come in, Settings follows EXTRAS
     const float nx = x2 - 16.f, ny = y2 + 16.f;
     if (g_title_settings && g_title_bar >= 0x08800000u && g_title_bar < 0x0A000000u) {
         gw_memcpy(rdram, rdram + psp_off((g_title_bar + 0x10)), &nx, 4);

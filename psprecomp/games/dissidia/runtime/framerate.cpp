@@ -3830,13 +3830,13 @@ void dissidia_framerate_install(uint8_t* rdram) {
         psp_settings_add_debug_toggle({"Enemy AI", "Enemy AI (debug)\nOff: the CPU fighter stands still and takes hits. Starts about 7 s into a fight. This session only.",
                                        +[]() { return !g_dbg_no_ai; }, +[](bool on) { g_dbg_no_ai = !on; }, false, true});
     }
-    psp_settings_add_debug_toggle({"Free Camera", "Debug camera (debug)\nOn: the game stops and you move the camera. Left stick / WASD move, right stick / arrows look, triggers / Q E go down and up, START / Space runs or stops the game. SELECT + R3 or F5 turns it on and off in the game. Not in multiplayer.",
+    psp_settings_add_debug_toggle({"Free Camera", "Debug camera (debug)\nThe game stops and you move the camera: left stick / WASD move, right stick / arrows look, triggers / Q E go down and up. START / Space runs the game. SELECT + R3 or F5 switches it in the game. Not in multiplayer.",
                                    +[]() { return psp_debug_cam_active(); }, +[](bool on) { psp_debug_cam_set(on); }, false, false});
     psp_settings_add_debug_toggle({"Hide HUD", "Hide HUD (debug)\nOn: battles are drawn without the HUD, the bars over the fighters, the target lines and the mini map, for pictures and videos. Works with Free Camera. The pause menu is hidden too. This session only.",
                                    +[]() { return ge_draw_hide_hud(); }, +[](bool on) { ge_draw_set_hide_hud(on); }, false, false});
     psp_settings_add_debug_toggle({"Jecht Combo Timing", "Jecht combo helper (debug)\nThe screen edge flashes green when the window for his next chain press opens, and each press shows GOOD, TOO EARLY or TOO LATE with the milliseconds off. This session only.",
                                    +[]() { return g_dbg_combo; }, +[](bool on) { g_dbg_combo = on; }, true, false});
-    psp_settings_add_debug_toggle({"Frame Spread", "Slow-tick frame spread (debug)\nOn: after a slow gameplay frame (30 ms or more), one extra drawn frame is shown to even out frame spikes; game time slips by a frame. Off (default): no slip. This session only.",
+    psp_settings_add_debug_toggle({"Frame Spread", "Slow-tick frame spread (debug)\nAfter a slow gameplay frame (30 ms or more). This session only.\n=On: one extra drawn frame evens out the spike, and game time slips by a frame.\n=Off: no slip (default).",
                                    +[]() { return g_l30_spread_on; }, +[](bool on) { g_l30_spread_on = on; }, true, false});
     if ((g_orig_pad_set_state = dissidia_ovl_battle_lookup(PAD_SET_STATE)) && (g_orig_pad_set_pending = dissidia_ovl_battle_lookup(PAD_SET_PENDING))) {   // always: the tag team blocks pads too
         psp_dispatch_register(PAD_SET_STATE, pad_set_state_hook); psp_dispatch_register(PAD_SET_PENDING, pad_set_pending_hook);

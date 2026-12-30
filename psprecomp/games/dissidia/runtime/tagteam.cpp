@@ -22066,7 +22066,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     if (!g_orig_filemake) { g_orig_filemake = fn(0x0884417Cu); if (g_orig_filemake) psp_dispatch_register(0x0884417Cu, filemake_hook); }
     if (!g_orig_fileunload) { g_orig_fileunload = fn(0x08844520u); if (g_orig_fileunload) psp_dispatch_register(0x08844520u, fileunload_hook); }
     if (g_orig_rel1 && g_orig_rel2) { psp_dispatch_register(0x0886CAA0u, rel1_hook); psp_dispatch_register(0x0886A140u, rel2_hook); }
-    psp_settings_add_debug_toggle({"Tag Team (2v2)", "Tag team battle (test override)\nOn: every battle is a 2 v 2 tag battle, including Quick Battle and Group Battle. Off (default): only the Tag Team Battle menu entries start one.\nAffects the next battle that starts.",
+    psp_settings_add_debug_toggle({"Tag Team (2v2)", "Tag team battle (test override)\n=On: every battle is a 2 v 2 tag battle, including Quick Battle and Group Battle.\n=Off: only the Tag Team Battle menu entries start one (default).\nAffects the next battle that starts.",
                                    +[]() { return g_enabled; }, +[](bool on) { g_enabled = on; sp_mode_refresh(); }, false, false, "Tag Team"});
     psp_settings_add_debug_toggle({"Tag Team 2v1", "Tag team 2 v 1 (experimental)\nWith Tag Team on: you and a partner fight one enemy.\nAffects the next battle that starts.",
                                    +[]() { return g_two_v_one; }, +[](bool on) { g_two_v_one = on; sp_mode_refresh(); }, false, false, "Tag Team"});
@@ -22078,11 +22078,11 @@ void dissidia_tagteam_install(uint8_t* rdram) {
                                    +[]() { return g_dbg_ffa == 3; }, +[](bool on) { g_dbg_ffa = on ? 3 : 0; sp_mode_refresh(); if (on) overhead_default_on(); }, false, false, "Tag Team"});
     psp_settings_add_debug_toggle({"Free-for-all (4)", "Tag team free-for-all, 4 fighters (experimental)\nWith Tag Team on: you and three CPU fighters, everyone against everyone. The last one standing wins.\nAffects the next battle that starts.",
                                    +[]() { return g_dbg_ffa == 4; }, +[](bool on) { g_dbg_ffa = on ? 4 : 0; sp_mode_refresh(); if (on) overhead_default_on(); }, false, false, "Tag Team"});
-    psp_settings_add_debug_toggle({"EX Burst: Keep Fighting", "Tag team: the fighters outside an EX Burst keep fighting\nOff (default): everyone outside the burst is held until it ends. On (experimental): they keep fighting. Online the host's setting decides.\nAffects the next battle that starts.",
+    psp_settings_add_debug_toggle({"EX Burst: Keep Fighting", "Tag team: the fighters outside an EX Burst keep fighting\nOnline the host's setting decides.\n=Off: everyone outside the burst is held until it ends (default).\n=On: they keep fighting (experimental).\nAffects the next battle that starts.",
                                    +[]() { return g_dbg_exb_fight; }, +[](bool on) { g_dbg_exb_fight = on; }, false, false, "Tag Team"});
-    psp_settings_add_debug_toggle({"Lethal HP Hits Kill", "Tag team: lethal HP hits always kill\nOff (default): a fighter with a survive-at-1-HP effect survives one lethal HP attack, as in the retail game. On: the attack kills. Tag team battles only.",
+    psp_settings_add_debug_toggle({"Lethal HP Hits Kill", "Tag team: lethal HP hits always kill\nFor fighters with a survive-at-1-HP effect, in tag team battles.\n=Off: they survive one lethal HP attack, as in the retail game (default).\n=On: the attack kills.",
                                    +[]() { return g_clear_surv; }, +[](bool on) { g_clear_surv = on; }, false, false, "Tag Team"});
-    psp_settings_add_debug_toggle({"KO Kill Camera", "Tag team: KO kill camera\nOn: a knockout that does not end the fight still plays the slow-motion finish camera, then the fight goes on. Off: the fight goes on at once.",
+    psp_settings_add_debug_toggle({"KO Kill Camera", "Tag team: KO kill camera\nAfter a knockout that does not end the fight.\n=On: the slow-motion finish camera plays, then the fight goes on.\n=Off: the fight goes on at once.",
                                    +[]() { return g_kocam; }, +[](bool on) { g_kocam = on; }, false, false, "Tag Team"});
     if (const char* e = ENV_HOT("PSPRECOMP_TEST_OVERHEAD_CHOICE")) overhead_choose(std::atoi(e));   // test aid: the player's choice in Settings
     psp_settings_add_debug_toggle({"Overhead HP Bars", "Tag team: HP bars over the fighters' heads\nOn: an HP bar with the Bravery over each enemy (red) and team mate (blue). The one you are locked on to is larger. Only on your screen. This session only.",
@@ -22091,7 +22091,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
                                    +[]() { return g_overhead == 2; }, +[](bool on) { overhead_choose(on ? 2 : 0); }, false, false, "Tag Team"});
     psp_settings_add_debug_toggle({"Overhead PPSSPP HUD", "Tag team: the HUD of the PPSSPP plugin\nOn: half-size panels (face, Bravery, HP) over the enemies' heads. Replaces the other overhead styles. Only on your screen. This session only.",
                                    +[]() { return g_overhead == 3; }, +[](bool on) { overhead_choose(on ? 3 : 0); }, false, false, "Tag Team"});
-    psp_settings_add_debug_toggle({"Overhead: Assist Bar", "Tag team: the assist bar change (for the overhead HUDs)\nOn: the ally and the other enemy get small panels at the bottom of the screen, and the assist gauges move beside the Bravery numbers. Off: the game's own bottom bar. This session only.",
+    psp_settings_add_debug_toggle({"Overhead: Assist Bar", "Tag team: the assist bar change (for the overhead HUDs)\nThe bottom of the screen. This session only.\n=On: small panels for the ally and the other enemy, and the assist gauges beside the Bravery numbers.\n=Off: the game's own bottom bar.",
                                    +[]() { return g_oh_assist; }, +[](bool on) { g_oh_assist = on; }, false, false, "Tag Team"});
     if (psp_settings_saved_value("tagteam_lockind") == "0") g_lockind_on = false;
     tagteam_hud_set_top_fn(fighter_top);

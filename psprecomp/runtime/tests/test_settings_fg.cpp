@@ -179,6 +179,50 @@ static void dump(const char* name, const char* row = kRow) {
     }
 }
 
+// The description panel shows four lines (about 82 characters each in the usual font; 78 here).
+static int help_lines(const std::string& help) {
+    int lines = 0; size_t used = 0;
+    std::istringstream in(help.substr(help.find('\n') + 1));
+    for (std::string l; std::getline(in, l);) {
+        ++lines; used = 0;
+        std::istringstream words(l);
+        for (std::string w; words >> w;) { if (used && used + 1 + w.size() > 78) { ++lines; used = 0; } used += (used ? 1 : 0) + w.size(); }
+    }
+    return lines;
+}
+// Every row of every page, with every option it can have: its description fits the panel. A long one says something about each option: "=Name: text" lines.
+static void check_descriptions() {
+    CHECK(option_text("T\nAll.\n=Off: no.\n=Low|High: yes.\nEnd.", "High") == "T\nAll.\nHigh: yes.\nEnd.");
+    CHECK(option_text("T\nAll.\n=Off: no.\n=Low|High: yes.\nEnd.", "Medium") == "T\nAll.\nEnd.");
+    CHECK(option_text("T\n=Sharp: a.\n=Sharp Bilinear: b.", "Sharp Bilinear") == "T\nSharp Bilinear: b.");
+    CHECK(option_text("T\n=1: Arena: a.\n=Auto: b.", "1: Arena") == "T\n1: Arena: a." && option_text("T\n=Auto: b.", "Auto (5.1)") == "T\nAuto: b.");
+    CHECK(option_text("T\nOne.\n=On: a.", "Only") == "T\nOne." && option_text("No options: here", "On") == "No options: here");
+    const int page = g_sub;
+    int seen = 0;
+    for (g_sub = 0; g_sub <= PAGES; ++g_sub) {
+        if (g_sub == PAGE_CREDITS || g_sub == PAGE_SAVES || g_sub == PAGE_PICKS) continue;   // licences are read in full; the others are filled by a game
+        if (g_sub < PAGES) { g_built_page = -1; build_rows(); }
+        else { g_rows.clear(); for (int r = 0; r < ROW_COUNT; ++r) if (!(r >= ROW_SUB_PICKS && r <= ROW_PICK_END)) g_rows.push_back(Row(r)); }   // also the rows of other devices (headset, phone)
+        const auto rows = make_rows();
+        for (size_t i = 0; i < rows.size() && i < g_rows.size(); ++i) {
+            if (g_rows[i] == ROW_REP_FILES) continue;   // lists the files
+            std::vector<std::string> values{rows[i].value};
+            std::istringstream in(rows[i].help);
+            for (std::string l; std::getline(in, l);) if (!l.empty() && l[0] == '=') { std::istringstream names(l.substr(1, l.find(": ") - 1)); for (std::string n; std::getline(names, n, '|');) values.push_back(n); }
+            for (const std::string& v : values) {
+                std::string h = option_text(rows[i].help, v), badge;
+                polish_help(h, badge);
+                ++seen;
+                if (help_lines(h) > 4 || h.find("\n=") != std::string::npos) { ++g_fail; std::printf("FAIL: description of \"%s\" at \"%s\" takes %d lines:\n%s\n", rows[i].label.c_str(), v.c_str(), help_lines(h), h.c_str()); }
+            }
+        }
+    }
+    CHECK(seen > 200);
+    g_sub = PAGE_GRAPHICS; g_built_page = -1; build_rows();
+    if (std::getenv("DUMP_SETTINGS")) { const int was = g_quality; for (g_quality = PSP_Q_AUTO; g_quality < PSP_Q_COUNT; ++g_quality) dump(("quality_" + std::to_string(g_quality + 1)).c_str(), "Quality"); g_quality = was; }
+    g_sub = page; g_built_page = -1; build_rows();
+}
+
 int main() {
     const auto dir = std::filesystem::temp_directory_path() / ("test_settings_fg-" + std::to_string(getpid()));
     std::filesystem::create_directories(dir);
@@ -204,9 +248,10 @@ int main() {
     CHECK(fg().value == "Off" && !fg().disabled && !fg().can_dec && fg().can_inc);
     CHECK(fg().badge.empty());   // saved is the rule: only the exceptions get a chip
     CHECK(fg().help.find("never the HUD or menus") != std::string::npos);
-    CHECK(fg().help.find(std::string(kRow) + "\nFill to 60 fps: the game draws what it can; only the missing frames up to that number are generated. Set it with Battle Frame Cap, the row above") == 0);   // first, so it shows without scrolling
+    CHECK(fg().help.find("\nOff: only frames the game drew. The first time") != std::string::npos && fg().help.find("Fill") == std::string::npos);   // the chosen option only
     CHECK(row_of("Battle Frame Cap").help.find("Frame Generation can fill up to this number.") != std::string::npos);
-    CHECK(fg().help.find("MAKO FG by Eugenio Segala, CC BY-NC 4.0 (creativecommons.org/licenses/by-nc/4.0), unchanged, for non-commercial use.") != std::string::npos);
+    CHECK(fg().help.find("MAKO FG by Eugenio Segala, CC BY-NC 4.0, unchanged, for non-commercial use.") != std::string::npos);
+    check_descriptions();
     psp_settings_tick();
     CHECK(g_installs == 0 && g_applied == FgMode::Off);
     CHECK(g_mode_calls == 0 && g_target_calls == 0);   // off: nothing is told
@@ -352,7 +397,7 @@ int main() {
     // ---- the engine row (LSFG) ----
     static const char* const kEngine = "Frame Generation Engine";
     static const char* const kLsfgRow = "Frame Generation (LSFG)";
-    static const char* const kHelp = "LSFG uses your own copy of Lossless Scaling (3.3 or newer, from Steam), run by LSFG4-VK (GPL-3.0). Nothing from it is copied or changed.";
+    static const char* const kHelp = "LSFG: uses your own copy of Lossless Scaling (3.3 or newer, from Steam), run by LSFG4-VK (GPL-3.0). Nothing from it is copied or changed.";
     const auto looked = [] { tick_until([] { return !g_ls_busy; }); };
     const auto reopen = [&] { lossless_look(); looked(); };
     const auto engine_row = [] { return row_of("Frame Generation Engine"); };
@@ -372,7 +417,7 @@ int main() {
     CHECK(engine_row().label.empty());
     g_slow_disk = false;
     looked();
-    CHECK(engine_row().value == "MAKO FG" && engine_row().help.find(kHelp) != std::string::npos);
+    CHECK(engine_row().value == "MAKO FG" && engine_row().help.find("Eugenio Segala") != std::string::npos && engine_row().help.find(kHelp) == std::string::npos);
     {
         const auto rows = make_set_rows();
         for (size_t i = 0; i + 1 < rows.size(); i++) if (rows[i].label == kRow) CHECK(rows[i + 1].label == kEngine);
@@ -406,7 +451,8 @@ int main() {
     CHECK(saved("frame_gen_engine") == "lsfg");
     CHECK(engine_row().value == "LSFG (Lossless Scaling)");
     CHECK(fg().label.empty() && row_of(kLsfgRow).value == "Off");
-    CHECK(row_of(kLsfgRow).help.find(kHelp) != std::string::npos && row_of(kLsfgRow).help.find("MAKO") == std::string::npos);
+    CHECK(engine_row().help.find(kHelp) != std::string::npos);
+    CHECK(row_of(kLsfgRow).help.find("your own copy of Lossless Scaling") != std::string::npos && row_of(kLsfgRow).help.find("MAKO") == std::string::npos);
     if (select_row(kLsfgRow)) change(1);
     looked();
     tick_until([] { return g_applied == FgMode::Fill; });
