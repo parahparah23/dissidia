@@ -89,6 +89,9 @@ public:
     // Serif small capitals (Crimson Text SemiBold, shipped with the runtime): capitals at `em`, lower case as capitals at
     // `small` x em, `track` extra units between letters; the title screen's lettering.
     float serif_caps(const std::string& s, float em, float small, float track, float x, float baseline, LayerColor c, bool measure_only = false);
+    // A word in the look of the title's "012" (Cinzel capitals: dark metal with a light band, a gold rim, a soft white edge), centred on cx. `shown` 0..1: a soft edge that
+    // wipes it in from the left. gleam 0..1: not the word but a slanted light on its letters, that far across. Returns its width.
+    float logo_word(const std::string& s, float em, float track, float cx, float baseline, float shown, float gleam = -1.f, bool light = false);
     // Part of the game's own picture drawn again under the layer (ge_draw_set_game_layer_copies), PSP units.
     void copy(float sx0, float sy0, float sx1, float sy1, float dx0, float dy0, float dx1, float dy1) { if (cache_on_) { note(6); notef(sx0); notef(sy0); notef(sx1); notef(sy1); notef(dx0); notef(dy0); notef(dx1); notef(dy1); } copies_.push_back({sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1}); }
     // publish() in two steps, for a screen that caches its finished image: bake() converts, publish_baked() hands it over (no copies).

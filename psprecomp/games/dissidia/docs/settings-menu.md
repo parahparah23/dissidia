@@ -190,6 +190,8 @@ the ~60 fps animation / scale auto-drop (no frame timing taken), held-button lea
   own bar and hand (the selection instance, whose origin is the selected row's node) onto the fourth row, and Up / Down in and
   out of it are handed to the game's own moves so its sounds and animations play. The label is drawn in Crimson Text SemiBold
   small capitals; its underline is a copy of another row's underline from the game's own picture (`ge_draw_set_game_layer_copies`).
+- **Title word**: "RECOMPILED" under the logo's 012 (`draw_title_word`, `MenuLayer::logo_word`): dark metal letters with a gold rim, a blade on each side, a
+  wipe when the rows appear and a glint every 8 s. Light letters when a texture pack's title is dark. Not drawn in a headset. `PSPRECOMP_TITLE_WORD=0` removes it.
 
 **Texture Pack** (Graphics): Off or one of the installed packs, applied at the next start; **Download Dissidia Recomp HD** (while it is not
 installed); **Install a Texture Pack** (a .zip, on a PC also .7z / .rar,
