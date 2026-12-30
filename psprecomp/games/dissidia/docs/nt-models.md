@@ -307,11 +307,17 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
 - In NT's scenes the cape's pull is straight down (`nt_springs`, camera.cpp): the saved direction only turns with the actor, and NT turns the body itself.
 - Bartz's cape needs `loose_from: wep16, wep17` in his recipe: retail draws his only in EX, as weapon parts, so NT's had been stiff on his chest. `loose_from` is per NT package: his red
   outfit needs its own. `swing` (parts): NT's cape flares out past the reach of 012's chain, so its hem had stayed on the chest and stood out like a board when he bowed.
-- **Finger joints** (`joints.py`, version 27): 012 has one bone for four fingers and one for the thumb. The models get three per finger under those, which only the scenes' motions
-  move; a fight draws the same as before. 012's own models get the bones without skin, so a motion's bytes are the same for both (online). Up to 113 bones (Bartz), the game's limit is 128.
+- **Finger joints** (`joints.py`, version 27): 012 has one bone for four fingers and one for the thumb. The models get three per finger under those: the scenes' motions
+  move them, and `curl.py` in 012's own motions (recipe `hand_reach`: how far an empty hand may open, Garland 1.0). 012's own models get the bones without skin, so a motion's bytes are the same for both (online). Up to 113 bones (Bartz), the game's limit is 128.
   `hands.py` holds where each model's finger joints and tips lie at rest; after a change to the grip fit make it anew from fresh builds:
   `python3 -m ntmod.hands <mod folder>...` (reads `grip_rig.json`; Lightning has none, her rows stay). Straight tips in that table closed every hand about 40 degrees too far.
 - **Summons** (`summon.py`): Yuna's Valefor is part of her model and shown in her scenes only, with the NT models only.
+- **Effects** (`effects.py`, recipe `effects`, version 29): Exdeath's rift with its sparks and flash, Cloud of Darkness's smoke and flash in the defeat. They are flat cards in the
+  fighter's model on bones of size 0, shown by the scene's motion only. Place, turn and time come from NT's records in `Event_<scene>.bin` (`EV_<name>`; the rift is on bone 21), the
+  pictures from the scene's `.gepk`. NT's particle programs are not read: growth, sparks and smoke are written by hand after the reference clips. The see-through rims need the `.face`
+  row "soft", which 012's own models don't have. `scene_events` pins a scene's NT event where the best-view pick is wrong (Exdeath: 30100, which goes on with the rift).
+- **Zidane's braid** (`scene_braid`) hangs down or lies on his back. **Yuna's dress** (`scene_dress`: bone, axis out of the cloth, depth, lift) spreads on the floor when she kneels;
+  `scene_hems` gives a costume two more bones for the hem on her shins, which a fight leaves at rest.
 - **Forearms** (`_forearms`, version 26): NT spreads a hand's twist over three bones along the forearm, 012 has none, so the skin blended up to 150 degrees at the wrist and went flat.
   In the scenes the forearm takes half of it, 45 degrees at most; the hand's place and turn stay. 012's own motions (fights) keep the whole twist at the wrist.
 - **A fighter NT takes away** goes under the ground there, the weapon's bone does not (Exdeath's defeat): it is put away with him. Shantotto's held staff is `wep1`; `wep0` is her EX scythe.
@@ -729,3 +735,9 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
   On screen: a distant partner is the simple model for one or two pictures. `PSPRECOMP_MODEL_LOD_ONE_NEW=0` = all at once. Off with "Simple When Far" off.
   Deck, three fights each: t = 0.01 s 249 -> 226 ms, but t = 0.04 s 106 -> 126 ms: the same work in two frames, no gain worth naming.
 - Left on the RP6: t = 0.01 s, 120-145 ms (one new NT fighter there, so nothing to spread).
+
+## Body fixes of version 29
+
+- `_tuck` (all): neck skin under a collar or scarf goes with the cloth over it (Vaan, Squall: the neck came through).
+- `fit.pad` (all): colours are spread outside the UV islands; NT's dark fill there was filtered in and drew a seam on arms (Cloud).
+- `covered` {part: (bone, height)}: skin always under clothes isn't drawn (Tidus's thigh). `plug` [(part, height)]: a lid on an open armour rim (Exdeath's shoulder and chest).

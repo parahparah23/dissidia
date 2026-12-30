@@ -1,6 +1,5 @@
 """Finger joints for the NT scenes. 012 has one bone for a hand's four fingers and one for the thumb, so a hand could neither close round a weapon
-nor point. The models get three bones per finger under those two, which only the scenes' motions move (scenes.Retarget.joints): in a fight they
-stay at rest on 012's bone, which draws the same picture as before. 012's own models get the bones without skin: a motion's bytes are the same
+nor point. The models get three bones per finger under those two, which the scenes' motions move (scenes.Retarget.joints) and curl.py in 012's own. 012's own models get the bones without skin: a motion's bytes are the same
 for both, which online play needs. The recipe's `scene_strand` (Zidane's tail, NT's has 13 bones and 012's 3) gets them the same way."""
 import copy
 import re
@@ -8,11 +7,22 @@ import struct
 
 import numpy as np
 
+HEM = 0.1                                                        # m
 SOFT = 0.3                                                       # a joint's bend is spread over this part of the shorter segment, each way
 
 
 def ours(name):
-    return re.fullmatch(r'([lr]_fing(3b|1a)|tail\d)_\d\d', name) is not None
+    return re.fullmatch(r'([lr]_fing(3b|1a)|[lr]_tibia|tail\d)_\d\d', name) is not None
+
+
+PANEL = {'l_tibia': 'lb_cloth1', 'r_tibia': 'rb_cloth1'}
+
+
+def hems(bind, names):
+    """a bone on each shin for the dress around it, to add(): the cloth (all of the shin's skin farther than HEM from its axis) lies on the floor with
+    the side panel in a scene where she kneels (scenes.Retarget._dress: it rests where the panel's bone does); in a fight it goes with the shin as before"""
+    at = lambda n: bind[names[n]][:3, 3]
+    return {shin: [([shin + '_00'], np.array([at(panel), at(shin), at(shin[:2] + 'foot')]))] for shin, panel in PANEL.items()}
 
 
 def share(P, chains):
@@ -60,6 +70,7 @@ def add(body, joints, skin):
 
 
 def _bones(ch, model, joints):
+    from scipy.spatial.transform import Rotation
     from dfx.chunks import BONE, Chunk
     from dfx.gmo import make_ref
     from . import motion
@@ -69,13 +80,16 @@ def _bones(ch, model, joints):
     for g, fingers in joints.items():
         base = names.index(g)
         for own, C in fingers:
-            local = (np.linalg.inv(bind[base]) @ np.c_[C[:3], np.ones(3)].T).T[:, :3]
+            local = (np.linalg.inv(bind[base]) @ np.c_[C[:len(own)], np.ones(len(own))].T).T[:, :3]
             for s, name in enumerate(own):
                 bone = copy.deepcopy(old[base])
                 bone.name = name
                 parent = base if s == 0 else len(old) + len(new) - 1
                 bone.children = [Chunk(0x8041, payload=struct.pack('<I', make_ref(BONE, parent))),
                                  Chunk(0x8048, payload=struct.pack('<3f', *(local[s] - (local[s - 1] if s else 0))))]
+                if g in PANEL:
+                    q = Rotation.from_matrix(bind[base][:3, :3].T @ bind[names.index(PANEL[g])][:3, :3]).as_quat()
+                    bone.children.append(Chunk(0x804B, payload=struct.pack('<4f', *q)))
                 new.append(bone)
     at = max(i for i, x in enumerate(model.children) if x.type == BONE) + 1
     model.children[at:at] = new
@@ -87,6 +101,7 @@ def _skin(ch, joints):
     from dfx.encode import MAX_SUBSET, batch_triangles, set_cmd
     from dfx.gmo import DrawCall, VertexArray, VertexFormat, make_ref, ref_index
     from dfx.strips import list_to_strip
+    from . import motion
     names, parts, bones = [b.name for b in ch.bones], ch.mesh_model.find(PART), ch.mesh_model.find(BONE)
     number = {b.name: i for i, b in enumerate(bones)}
     groups = {names.index(g): (g, f) for g, f in joints.items()}
@@ -102,6 +117,8 @@ def _skin(ch, joints):
             for own, C in groups[g][1]:
                 for name, at in zip(own, C):
                     W = base.copy()
+                    if names[g] in PANEL:
+                        W[:3, :3] = np.linalg.inv(motion.bind_rest(ch))[names.index(PANEL[names[g]])][:3, :3].T
                     W[3, :3] = at
                     slot[number[name]] = len(palette)
                     palette.append(number[name])
@@ -118,9 +135,14 @@ def _skin(ch, joints):
             W = [{b: x for b, x in zip(d['bone_ids'], row) if x > 0} for row in d['weights']]
             for g, (_, fingers) in groups.items():
                 on = [i for i, w in enumerate(W) if g in w]
+                if names[g] in PANEL and on:
+                    P, (a, b) = np.asarray(d['positions'], float)[on], fingers[0][1][1:]
+                    t = np.clip((P - a) @ (b - a) / ((b - a) ** 2).sum(), 0, 1)[:, None]
+                    on = [i for i, x in zip(on, np.linalg.norm(a + t * (b - a) - P, axis=1)) if x > HEM]
                 if not on:
                     continue
-                for i, s in zip(on, share(d['positions'][on], [C for _, C in fingers])):
+                hem = names[g] in PANEL
+                for i, s in zip(on, np.ones((len(on), 1, 1)) if hem else share(d['positions'][on], [C for _, C in fingers])):
                     x = W[i].pop(g)
                     for (own, _), row in zip(fingers, s):
                         for name, v in zip(own, row):

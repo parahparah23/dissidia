@@ -300,6 +300,25 @@ def _resize_straight(img, w, h, resample=None):
     return np.dstack([rgb, a])
 
 
+def pad(pic, uv, chan=3):
+    """the colour around every UV island becomes that of the island's nearest texel: NT's pictures are darker right outside
+    the skin, and the filtered edge texels drew that as a line across the arms. uv: (n, 3, 2), v up. The outermost texel of
+    an island is replaced too (it is already mixed with the outside), unless the island is too thin to have an inside.
+    chan: how many channels (alpha stays: a cut-out's outline)"""
+    from PIL import Image, ImageDraw, ImageFilter
+    from scipy.ndimage import distance_transform_edt
+    h, w = pic.shape[:2]
+    on = Image.new('L', (w, h))
+    d = ImageDraw.Draw(on)
+    for t in np.asarray(uv) * [w, -h] + [0, h]:
+        d.polygon([tuple(q) for q in t], fill=255, outline=255)
+    inside = on.filter(ImageFilter.MinFilter(3))
+    good = np.array(inside) | (np.array(on) & ~np.array(inside.filter(ImageFilter.MaxFilter(3))))
+    if good.any():
+        y, x = distance_transform_edt(good == 0, return_distances=False, return_indices=True)
+        pic[..., :chan] = pic[y, x, :chan]
+
+
 def atlas(mesh, size, extra=None, extra_size=None):
     """own_model.one_texture: every slot's picture in one size x size texture, a grid cell per distinct picture (cells
     stretched to fill), the UVs moved into their cell. Slots showing the same picture share a cell. -> (rgba uint8,
@@ -352,7 +371,9 @@ def atlas(mesh, size, extra=None, extra_size=None):
         uv[t] = (np.array([col, row]) + q) / np.array([g, rows])
     mesh.uv = uv
     mesh.mat[:] = 0
+    pad(out, uv)
     mesh.images, mesh.cutout = [out], [cut]
     if extra is not None:
+        pad(ex, uv, 4)
         mesh.extra_atlas = ex
     return out, len(firsts), cut

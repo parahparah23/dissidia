@@ -115,6 +115,11 @@ CAST['fiv200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face s
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [15],
+ 'plug': [(101, 2.02), (102, 1.96)],   # shoulder armour and chest: open under the raised arm
+ 'effects': {'p_fiv200_space': 'rift', 'p_fiv200_flash': 'flash', 'p_fiv200_particles': 'dots', 'p_fiv200_10100particles': 'dots'},   # the void: he takes his sword out of it, and walks into it when he loses
+ 'effect_pictures': 'rtm/p_fiv200_10100/Event_p_fiv200_10100.gepk',
+ 'effect_size': {'50000': 1.6},   # all of him goes in
+ 'scene_events': {1100: (('10100',), ('30100',))},   # the one that goes on with the rift: the sword comes out of it
  'drop': [],
  'hair': {'texture': 12, 'tint': [0.450, 0.413, 0.375]},
  'face': {'texture': None, 'part': None, 'keep': []},
@@ -276,6 +281,7 @@ CAST['nin100'] = {'name': 'Zidane',
  'tags': {},
  'rebind': {},
  'hang': _tail(6, 40),
+ 'scene_braid': 'b_hair',
  'scene_strand': (('tail3', 'tail2', 'tail1'), 'bone_400'),   # in NT's scenes along NT's own 13 bones, from this one
  'pin': {51: {'b_hair': 1.0},   # the hair tail (cloth bones the fit put on the right hand)
          104: {'belt': 1.0}, 105: {'belt': 1.0}},   # the sheath in one piece: its tip had stayed on the hip, bent off
@@ -363,7 +369,8 @@ CAST['one100'] = {'name': 'Warrior of Light',
              'forms': {1: [('fit', 'wep0', 'w_one100_00'), ('fit', 'wep1', 'red')]},      # retail's shield is red there, and in the 2nd costume
              'costumes': {'2p': {'slots': [('fit', 'wep0', 'w_one100_00'), ('fit', 'wep1', 'red')]}, '3p': {'forms': {}}}}}
 
-CAST['one200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face sheet (_01a)
+CAST['one200'] = {'hand_reach': 1.0,   # his claws close round the shaft further from the palm
+ 'face_sheet': False,   # helmeted: the 012 rigs have no face sheet (_01a)
  'retail_skin': [(4, 1.75, 1.95)],   # the cape's collar: it went up with his raised arm and bared the hollow chest under it
  'name': 'Garland',
  'package': 'character/p_one200_1p1c/p_one200_1p1c.gmpk',
@@ -515,6 +522,7 @@ CAST['ten100'] = {'name': 'Tidus',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [32, 33, 34, 35, 36],
+ 'covered': {19: ('r_femur', 0.62)},   # the thigh in the long trouser leg
  'drop': [31, 210, 216],
  'hair': {'texture': 24, 'tint': [0.44, 0.32, 0.16]},   # honey (0.63 0.51 0.27 and 0.52 0.40 0.20 came out bright yellow),
  'face': {'texture': 20, 'part': 21, 'keep': []},
@@ -540,6 +548,9 @@ CAST['ten100'] = {'name': 'Tidus',
  'weapons': {'items': {'w_ten100_00': 'item/w_ten100_00.gmpk'}, 'slots': [('best', 'wep0')]}}
 
 CAST['ten110'] = {'name': 'Yuna',
+ # the wedding dress: its train, and the panels at its sides with what 012 has on the shins
+ 'scene_dress': {'b_cloth': (1, 0.32, 0.16), 'lb_cloth1': (2, 0.13, 0.03), 'rb_cloth1': (-2, 0.13, 0.03), 'l_tibia_00': (2, 0.13, 0.03), 'r_tibia_00': (-2, 0.13, 0.03)},
+ 'scene_hems': ('ten110_3p',),
  'summon': {'path': 'item/w_ten110_02.gmpk', 'script': 1100, 'events': ('10100', '30100'), 'bones': 36},   # Valefor, whose head she strokes
  'package': 'character/p_ten110_1p1c/p_ten110_1p1c.gmpk',
  'cloth_smooth': 24,   # cloth weight passes: at 4 the sleeve's lining came through its outside at the bent elbow
@@ -636,6 +647,8 @@ CAST['thr100'] = {'name': 'Onion Knight',
 CAST['thr200'] = {'name': 'Cloud of Darkness',
  'cloth': [1, 2], 'loose_from': ['wep2'],   # the cape (NT swings it on its own bones, unflagged) onto retail's cape: her wep2
  'cutout': [4],   # the body markings: their alpha is their shape (drawn opaque, grey blocks lay over her skin)
+ 'effects': {'p_thr200_50000_smoke': 'smoke', 'p_thr200_50000_flash': 'flash'},   # what hides her going away in the defeat
+ 'effect_pictures': 'rtm/p_thr200_10000/Event_p_thr200_10000.gepk',
  'package': 'character/p_thr200_1p1c/p_thr200_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
@@ -874,7 +887,7 @@ for _r in CAST.values():
 
 # ---- NT's own forms for the 012 EX Mode / second form model sections (build.py 'ex': {section: recipe fields}, the
 # section worked on swapped in, charmod_gmo.swap_section). Fighters with no NT form get the main NT body there.
-_PACKAGE_KEYS = ('tex_gain', 'girth', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth', 'swing', 'ride', 'straight', 'skirt', 'coil', 'hue', 'colours')   # tuned on the main package's texture / part / bone numbers
+_PACKAGE_KEYS = ('tex_gain', 'girth', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth', 'swing', 'ride', 'straight', 'skirt', 'coil', 'hue', 'colours', 'covered', 'plug')   # tuned on the main package's texture / part / bone numbers
 _FORM_KEYS = ('package', 'g1m', 'grip', 'double_sided', 'drop', 'hair', 'face', 'lashes', 'lids', 'tags', 'rebind', 'cape')
 
 

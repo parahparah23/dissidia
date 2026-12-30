@@ -60,8 +60,9 @@ def _edges(co, tri, step=0.03):
     return e[i, 0], co[e[i, 0]] + x[:, None] * (co[e[i, 1]] - co[e[i, 0]])
 
 
-def fight(body, joints, objx, log=print):
-    """a built model (with its finger joints: {012 finger bone: [([3 names], (4, 3) joints and tip)]}) -> it with finger keys in 012's own motions"""
+def fight(body, joints, objx, log=print, reach=0.6):
+    """a built model (with its finger joints: {012 finger bone: [([3 names], (4, 3) joints and tip)]}) -> it with finger keys in 012's own motions.
+    reach: a weapon this near the palm (x the palm's length) is in the hand"""
     from dataclasses import replace
     from scipy.ndimage import gaussian_filter1d
     from scipy.spatial import cKDTree
@@ -111,7 +112,7 @@ def fight(body, joints, objx, log=print):
                 for b, tree in pieces:
                     i = on[p] & (np.linalg.norm(P[:, b, :3, 0], axis=1) > 1e-3)             # (012 hides some by a size of 0)
                     X = np.einsum('nij,nj->ni', bind[b] @ np.linalg.inv(P[i, b]), np.c_[at[i], np.ones(i.sum())])[:, :3]
-                    hold[i] |= tree.query(X)[0] * np.linalg.norm(P[i, b, :3, 0], axis=1) < 0.6 * size * np.linalg.norm(P[i, h, :3, 0], axis=1)
+                    hold[i] |= tree.query(X)[0] * np.linalg.norm(P[i, b, :3, 0], axis=1) < reach * size * np.linalg.norm(P[i, h, :3, 0], axis=1)
             free = gaussian_filter1d(1.0 - hold, 2.0, mode='nearest')
             free[hold & (free < 0.5)] = 0
             empty[q] += int((~hold).sum())

@@ -11,6 +11,8 @@ from .scenes import ITEM, nt_worlds, pack
 
 
 class Summon:
+    soft = False
+
     def __init__(self, nt, recipe, code):
         from .build import _weapon_pics
         self.spec = recipe['summon']
@@ -52,7 +54,10 @@ class Summon:
         order = sorted(groups)
         return [used[g] for g in order], {used[m]: i for i, g in enumerate(order) for m in groups[g]}, max(worst[m, g] for g in groups for m in groups[g])
 
-    def track(self, script, events, k):
+    def note(self):
+        return '%s, %d of its %d bones kept (within %.1f cm)' % (self.spec['path'], len(self.kept), len(self.sk.bones), self.error)
+
+    def track(self, script, events, k, sk=None):
         """events: [(event, its frames)] -> {bone name: its way through the scene (n, 4, 4)}, of size 0 in the events that aren't the recipe's; None where it isn't in it"""
         if script != self.spec['script']:
             return None
@@ -63,14 +68,17 @@ class Summon:
         return {n: M[:, i] for i, n in enumerate(self.names)}
 
     def add(self, body, k, draw):
-        """the bones in both lists of a model, and with `draw` the part"""
+        """the bones in both lists of a model, in each of its forms, and with `draw` the part"""
         import charmod_gmo as Gm
+        for sec in range(Gm.mesh_sections(body)):
+            body = Gm.swap_section(self._add(Gm.swap_section(body, sec), k, draw), sec)
+        return body
+
+    def _add(self, body, k, draw):
         from dfx.chunks import BONE, PART, Chunk
         from dfx.gmo import make_ref
         from .body import Character, write_parts
         from .mesh import Mesh
-        if Gm.mesh_sections(body) != 1:
-            raise ValueError('a summon in a model with more than one form')
         ch = Character.load(body)
         if any(b.name == ITEM for b in ch.bones):
             return body
@@ -91,7 +99,7 @@ class Summon:
                 new.append(bone)
             at = max(i for i, x in enumerate(model.children) if x.type == BONE) + 1
             model.children[at:at] = new
-        if ch.anim_model is not ch.mesh_model:
+        if ch.anim_model is not ch.mesh_model and all(b.name != ITEM for b in ch.anim_model.find(BONE)):
             bones(ch.anim_model, False)
         bones(ch.mesh_model, draw)
         if not draw:
@@ -122,6 +130,8 @@ class Summon:
         at = np.cumsum([0] + [len(m.co) for m in parts])
         one = Mesh(co, np.concatenate([m.tri + a for m, a in zip(parts, at)]), np.concatenate([m.uv for m in parts]), np.concatenate([m.mat for m in parts]),
                    sum((m.weights for m in parts), []), None, list(self.pics), [True] * len(self.pics))
+        if self.soft:
+            one.slot_names = {i: 'soft' for i in range(len(self.pics))}     # see-through edges (mouth.write_face)
         ch = Character.load(write_parts(ch.gmo.to_bytes(), {p: one}, ITEM))
         off = np.diag([k / s] * 3 + [1.0])
         off[3, :3] = -shift * k / s

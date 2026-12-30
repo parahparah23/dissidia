@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """nt_mod.py install / update / remove with a stand-in for the build: what is built, what is left alone, the shared lighting manifest."""
+import collections
 import contextlib
 import io
 import json
@@ -386,4 +387,74 @@ with tempfile.TemporaryDirectory() as t:                  # Windows calls every 
                 assert bad in str(e) and ('lids.npz' in str(e)) == (system == 'posix')
     finally:
         (os.name, charmod.MODS_SRC), os.access = was, access
+# the seams, holes and skin under clothes of the built bodies, on made-up meshes
+from ntmod import build as BU, fit as FI, scenes as SC  # noqa: E402
+from ntmod.mesh import Mesh, to_world  # noqa: E402
+quiet = lambda *a: None
+pic = np.zeros((64, 64, 4), np.uint8)
+pic[16:48, 16:48] = (200, 100, 50, 255)
+square = np.array([[(.25, .25), (.75, .25), (.75, .75)], [(.25, .25), (.75, .75), (.25, .75)]])
+FI.pad(pic, square)
+assert (pic[..., :3] == (200, 100, 50)).all() and not pic[0, 0, 3]                 # the island's colour goes on outside it, its outline stays
+
+a = np.linspace(0, 2 * np.pi, 12, endpoint=False)
+ring = lambda y: np.c_[0.3 * np.cos(a), np.full(12, y), 0.3 * np.sin(a)]
+wall = [t for k in range(12) for t in ((k, 12 + k, (k + 1) % 12), ((k + 1) % 12, 12 + k, 12 + (k + 1) % 12))]
+tube = Mesh(to_world(np.r_[ring(1.0), ring(2.0)]), wall, np.full((24, 3, 2), .5), weights=[{'chest': 1.0} for _ in range(24)],
+            attrs={'part': np.full(24, 7)}, images=[pic])
+BU._plug(tube, [(7, 2.0)], quiet)
+edges = collections.Counter(tuple(t[[k, (k + 1) % 3]]) for t in tube.tri for k in range(3))
+assert len(tube.tri) == 36 and max(edges.values()) == 1                            # one lid, the same way round as the wall
+assert sorted({y for e in edges if e[::-1] not in edges for y in e}) == list(range(12))     # the other rim is still open
+try:
+    BU._plug(tube, [(7, 2.0)], quiet)
+    raise SystemExit('a rim that is not there was closed')
+except ValueError:
+    pass
+BU._covered(tube, {7: ('chest', 0.5)}, quiet)
+assert not len(tube.tri)
+
+grid = lambda z, n=9: np.array([(x, y, z) for x in np.linspace(-.05, .05, n) for y in np.linspace(-.1, .1, n)])
+cell = np.array([t for i in range(8) for j in range(8) for t in ((9 * i + j, 9 * i + 9 + j, 9 * i + j + 1), (9 * i + j + 1, 9 * i + 9 + j, 9 * i + 10 + j))])
+co = np.r_[grid(0.05), grid(0.07) * [1, .5, 1] - [0, .05, 0]]                                    # a scarf 2 cm before the lower half of a neck
+W = [{'neck': 1.0} for _ in range(81)] + [{'chest': 1.0} for _ in range(81)]
+BU._tuck(co, np.r_[cell, cell + 81], W, np.array([0, -.05, 0.]), np.array([0, .1, 0.]), quiet)
+under, bare = (co[:81, 1] < -0.02) & (abs(co[:81, 0]) < .03), co[:81, 1] > 0.08
+assert all(w.get('chest', 0) > 0.9 for w, u in zip(W, under) if u) and all(w.get('neck', 0) > 0.9 for w, u in zip(W, bare) if u)
+
+E3 = np.eye(3)
+bone = lambda name, parent: types.SimpleNamespace(name=name, parent=parent)
+r = types.SimpleNamespace(recipe={'scene_dress': {'train': (1, 0.3, 0.1)}}, names={'hip': 0, 'train': 1}, ch=types.SimpleNamespace(bones=[bone('hip', -1), bone('train', 0)]),
+                          map={0: 0}, cape=[], bind=np.stack([np.eye(4)] * 2))
+r.bind[0, 1, 3], r.bind[1, :3, 3] = 1.0, (0, .6, -.2)
+r.bind[1, :3, :3] = np.array([(0, -.6, -.8), (0, .8, -.6), (1, 0, 0)]).T             # its x axis: down and back
+out = np.tile(r.bind, (120, 1, 1, 1))
+drop = np.interp(np.arange(120), [20, 50], [0, .75])[:, None]
+out[:, :, 1, 3] -= drop
+SC.Retarget._dress(r, out, out.copy(), 0, [])
+hem = lambda f: (out[f, 1] @ [1, 0, 0, 1])[:3]
+assert abs(hem(0) - (0, 0, -1.0)).max() < 0.02 and r.cape == [1]                   # she stands: as it was made
+assert -0.01 < hem(119)[1] < 0.12 and out[119, 1, 1, 3] > 0.1 and hem(119)[2] < -1.1        # she kneels: on the floor behind her
+assert np.linalg.norm(out[119, 1, :3, 1]) < 0.25                       # and flat
+
+# effects: NT's records, and the cards they move
+import types
+from ntmod import effects as FX
+def rec(name, pos, q, lead, bone, at, long):
+    d = bytearray(0x30 + 0x80)
+    struct.pack_into('<3f', d, 0, *pos); struct.pack_into('<4f', d, 0x10, *q); d[0x30:0x30 + len(name) + 3] = b'EV_' + name
+    struct.pack_into('<4i', d, 0x80, lead, 0, bone, 65535); struct.pack_into('<2f', d, 0xA0, at, long)
+    return bytes(d)
+got = FX.records(rec(b'a_space', (1, 2, 3), (0, -0.7071, 0, 0.7071), 30, 21, 4, 60) + rec(b'a_end', (0, 0, 0), (0, 0, 0, 0), -1, -1, 0, 0) + rec(b'a_flash', (5, 0, 0), (0, 0, 0, 0), 0, -1, 10, 20))
+assert [(g[0], *g[2:]) for g in got] == [('a_space', 21, 4, 60, 30), ('a_flash', None, 10, 20, 0)]
+assert abs(got[0][1][:3, 2] - (-1, 0, 0)).max() < 1e-3 and (got[0][1][:3, 3] == (1, 2, 3)).all() and (got[1][1][:3, :3] == np.eye(3)).all()
+fx = types.SimpleNamespace(cards=['rift', 'flash', 'dot', 'dot'])
+out, f, P = np.zeros((4, 60, 4, 4)), np.arange(10, 50), np.tile(got[0][1], (40, 1, 1))
+for kind in ('rift', 'flash', 'dots'):
+    FX.Effects._lay(fx, kind, out, f, P, f - 10, 50 - f, np.tile(np.eye(3), (40, 1, 1)), True)
+size = np.linalg.norm(out[..., :3, 0], axis=-1)
+assert (size[:, :10] == 0).all() and (size[:, 50:] == 0).all()            # nothing before or after
+assert size[0, 10] < 0.1 and size[0, 38] > 0.95 and size[0, 49] < 0.2 and size[1, 12] == 1 and size[1, 30] == 0     # opens, closes; the flash is short
+assert (size[2:, 10] < 0.5).all() and size[2:].max() > 0.5 and np.isfinite(out).all()
+
 print('ok')
