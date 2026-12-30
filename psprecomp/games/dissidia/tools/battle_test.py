@@ -136,6 +136,7 @@ class Game:
         if self.record:
             env['PSPRECOMP_INPUT_RECORD'] = self.record
         env.update(self.extra_env)
+        env.setdefault('PSPRECOMP_RUMBLE', '0')   # the user's controller is on this computer (a check of the vibration sets its own level)
         walk = env.get('PSPRECOMP_TEST_DIRECT_BATTLE')
         if (walk and os.path.abspath(walk) == os.path.abspath(DIRECT_WALK) and os.environ.get('BT_BOOT', 'direct') != 'replay'
                 and 'PSPRECOMP_TEST_FAST_BOOT' not in env):
