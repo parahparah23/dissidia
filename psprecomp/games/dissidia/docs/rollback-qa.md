@@ -568,6 +568,9 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   patch (its page's hashes, then the line, looked at only), and a block that is not the same on both copies is left whole, checked words included; the
   motion comes from the fighter. Check `mp_rb_resync_models` (B's model blocks 64 KB bigger: froze at the first resync, 5 of 5);
   `PSPRECOMP_ROLLBACK_RS_MODELBLK_OLD=1` = as before.
+- **Bone lists (29 Dec)**: an actor's upper body bone list (+0xA00 first bone, +0xA04 count, +0xA08 up to 100 numbers: "waist" and everything under it) is read
+  from this copy's own model file. With NT models on one side only it differed from frame 0 on, and a resync wrote the longer list over a model without
+  those bones. Not compared (`netplay.cpp` viewer_mask) and never patched (`rollback.cpp` bone_word). Check `mp_rb_resync_bones`.
 - **F5: stale display-list lines after an undo (fix).** The containment of 12 Dec stops garbage from writing memory, but the GE still ran into data after
   rollbacks: every forced FFA run, and 3 of 10 unforced `ffa_rb_100` runs (alltag, 20-27 lists each). Cause as traced on 12 Dec: the undo puts the
   list buffers back to the window's start (an older frame's list) and the replay does not rewrite every list line (draw-only tasks are not re-run), so

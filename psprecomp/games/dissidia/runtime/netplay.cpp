@@ -136,6 +136,8 @@ void build_names() {
 //     thread, per machine). PSPRECOMP_NETSYNC_53C=1: compared.
 //   +0x77C / +0x780: oldest / used of the fighter's motion trail ring (+0x76C, FUN_0884BB48; only drawn, FUN_0884B908). A resync leaves the trails
 //     per copy (rollback.cpp trail_word), so they are not compared. PSPRECOMP_ROLLBACK_RS_TRAIL_OLD=1: compared.
+//   +0xA00..+0xB97: the model's upper body (first bone, count, up to 100 bone numbers: "waist" and everything under it), read from this copy's own
+//     model file. A model mod with more bones on one copy made it differ from frame 0 for the whole fight. PSPRECOMP_ROLLBACK_RS_BONES_OLD=1: compared.
 uint32_t viewer_mask(uint32_t off) {   // bits of the word at `off` that are hashed
     static const bool w53c = ENV_HOT("PSPRECOMP_NETSYNC_53C") != nullptr;
     if (off == 0x53C && !w53c) return 0;
@@ -154,6 +156,8 @@ uint32_t viewer_mask(uint32_t off) {   // bits of the word at `off` that are has
     if (off == 0x324 && !w324) return 0;
     static const bool trail_old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_TRAIL_OLD") != nullptr;
     if ((off == 0x77C || off == 0x780) && !trail_old) return 0;
+    static const bool bones_old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_BONES_OLD") != nullptr;
+    if (off >= 0xA00 && off < 0xB98 && !bones_old) return 0;
     switch (off) {
     case 0x2F8: case 0x490: case 0x4A4: case 0x510: case 0x514: case 0xD00: case 0xD08: case 0x1078: return 0;
     case 0x5B0: {   // 32 gameplay flags (locked on, jump, EX Mode, controls locked ..), per viewer are only bit 2 (this copy's player) and bit 31 (outside this copy's camera view). PSPRECOMP_ROLLBACK_RS_FLAGS_OLD=1: not compared.
@@ -220,6 +224,10 @@ int collect(uint32_t* v) {
         const uint32_t a = ok(battle) ? r32(battle + 56 + 4 * f) : 0;
         if (!ok(a)) { for (int i = 0; i < PER_FIGHTER; i++) v[k++] = 0; continue; }
         for (const Field& fl : k_fighter_fields) v[k++] = r32(a + fl.off);
+        // test aid PSPRECOMP_TEST_BONE_LIST=1 (one copy): its slot fighters' upper body bone list is one bone shorter, as with a model of other bones (0xFFFF marks a list done already)
+        static const bool bl_test = ENV_HOT("PSPRECOMP_TEST_BONE_LIST") != nullptr;
+        if (const uint32_t n = bl_test ? r32(a + 0xA04u) : 0u; n > 8u && n < 100u && r32(a + 0xA08u + 4u * n) != 0xFFFFu) {
+            auto wr = [](uint32_t at, uint32_t v) { std::memcpy(g_ram + psp_off(at), &v, 4); }; wr(a + 0xA04u, n - 1u); wr(a + 0xA04u + 4u * n, 0xFFFFu); std::fprintf(stderr, "[NETSYNC] test: fighter %d has %u upper body bones instead of %u\n", f, n - 1u, n); }
         const uint32_t g = r32(a + 0x52C);
         v[k++] = ok(g) ? r32(g + 0x18) : 0;
         v[k++] = ok(g) ? r32(g + 0x1C) : 0;

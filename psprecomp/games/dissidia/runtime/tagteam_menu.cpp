@@ -3224,6 +3224,20 @@ std::vector<int> ffao_display_order(const FfaoRow* rows, int n) {
     return o;
 }
 struct RbAnim { float y[16] = {}; bool have[16] = {}; int64_t born[16] = {}; int64_t last = 0; float scroll = 0.f; } g_rb;
+// Where a crop of `sw` of the strip's 96 px starts. The face sits at a different place in every strip, so the crop is
+// centred on the middle between hair and chin, read off the disc's strips (PSPRECOMP_TAGTEAM_FACEDUMP); a strip not in
+// the table (a mod) uses the middle.
+int face_start(int ch, int sw) {
+    static const std::map<std::string, int> kFaceX = {
+        {"one100", 25}, {"one200", 30}, {"two100", 33}, {"two200", 40}, {"thr100", 27}, {"thr200", 28}, {"for100", 29}, {"for110", 32}, {"for200", 33},
+        {"fiv100", 32}, {"fiv200", 38}, {"six100", 25}, {"six200", 33}, {"sev100", 33}, {"sev200", 45}, {"eht100", 28}, {"eht200", 46}, {"nin100", 26},
+        {"nin200", 46}, {"ten100", 29}, {"ten200", 50}, {"gst100", 30}, {"gst200", 47}, {"org200", 38}, {"fiv210", 41}, {"sev110", 32}, {"eht110", 37},
+        {"ten110", 29}, {"gst110", 34}, {"gst120", 31}, {"gst130", 30}, {"org210", 29}, {"sev120", 32}};
+    static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_FACEX_OLD") != nullptr;
+    int s = (96 - sw) / 2;
+    if (!old && sw < 96) { const auto it = kFaceX.find(dissidia_tagteam_face_code(ch)); if (it != kFaceX.end()) s = std::clamp(it->second - sw / 2, 0, 96 - sw); }
+    return s;
+}
 void rb_face(int ch, float x, float y, float w, float h, float a = 1.f) {   // a fighter's face strip (the Group Battle row art), a soft "?" plate without one
     const dissidia::GimImage* f = ch > 0 ? dissidia_face_strip(dissidia_tagteam_face_code(ch), false) : nullptr;
     if (static bool dumped = false; !dumped) if (const char* dd = ENV_HOT("PSPRECOMP_TAGTEAM_FACEDUMP")) { dumped = true;   // test aid: every character's face strip as a .ppm (char id, face code)
@@ -3234,14 +3248,7 @@ void rb_face(int ch, float x, float y, float w, float h, float a = 1.f) {   // a
     // whole strip.
     static const bool crop_old = ENV_HOT("PSPRECOMP_TAGTEAM_FACECROP_OLD") != nullptr;
     int sw = 96; if (!crop_old && h > 0.f && w / h < 96.f / 26.f) sw = std::max(8, static_cast<int>(26.f * w / h + 0.5f));
-    // The face sits at a different place in every strip (x 25..57 of 96), so the crop is centred on the strip's face
-    // (PSPRECOMP_TAGTEAM_FACEDUMP); a strip not in the table (a mod) uses the middle.
-    static const std::map<std::string, int> kFaceX = {{"one100", 25}, {"one200", 48}, {"two100", 42}, {"two200", 30}, {"thr100", 30}, {"thr200", 27}, {"for100", 40}, {"for110", 30},
-        {"for200", 48}, {"fiv100", 32}, {"fiv200", 48}, {"six100", 30}, {"six200", 27}, {"sev100", 38}, {"sev200", 46}, {"eht100", 46}, {"eht200", 40}, {"nin100", 34}, {"nin200", 40},
-        {"ten100", 46}, {"ten200", 48}, {"gst100", 33}, {"gst200", 48}, {"org200", 44}, {"fiv210", 40}, {"sev110", 42}, {"eht110", 40}, {"ten110", 57}, {"gst110", 36}, {"gst120", 45},
-        {"gst130", 38}, {"org210", 48}, {"sev120", 33}};
-    static const bool fx_old = ENV_HOT("PSPRECOMP_TAGTEAM_FACEX_OLD") != nullptr;
-    auto start = [&](int c) { int s = (96 - sw) / 2; if (!fx_old && sw < 96) { const auto it = kFaceX.find(dissidia_tagteam_face_code(c)); if (it != kFaceX.end()) s = std::clamp(it->second - sw / 2, 0, 96 - sw); } return s; };
+    auto start = [&](int c) { return face_start(c, sw); };
     const int sx = start(ch);
     if (static bool logged = false; !logged && sw < 96 && ENV_HOT("PSPRECOMP_TAGTEAM_LOG")) { logged = true; std::string q;   // [FACECROP]: every character's window for this box
         for (int c = 1; c <= 33; c++) { char b[40]; std::snprintf(b, sizeof b, " %d:%s:%d", c, dissidia_tagteam_face_code(c).c_str(), start(c)); q += b; }
@@ -3283,7 +3290,7 @@ void pp_box(float x0, float y0, float x1, float y1, float r, LayerColor fill, La
 }
 void pp_face(int ch, float x, float y, float w, float h, bool empty_plus, bool strong) {   // a fighter's face (never squeezed), a plate with "+" when empty
     const dissidia::GimImage* f = ch > 0 ? dissidia_face_strip(dissidia_tagteam_face_code(ch), false) : nullptr;
-    if (f && f->w >= 96) { const float sw = std::clamp(26.f * w / h, 12.f, 80.f), sx = std::clamp(26.f - sw / 2.f, 0.f, 80.f - sw); g_layer.image(f->rgba.data(), f->w, f->h, int(sx + 0.5f), 0, int(sw + 0.5f), 26, x, y, w, h, 1.f); return; }
+    if (f && f->w >= 96) { const int sw = std::clamp(int(26.f * w / h + 0.5f), 12, 96); g_layer.image(f->rgba.data(), f->w, f->h, face_start(ch, sw), 0, sw, 26, x, y, w, h, 1.f); return; }
     g_layer.band(x, y, x + w, y + h, [&](float, float) { return LayerColor{200, 204, 225, strong ? 0.95f : 0.55f}; });
     if (empty_plus) { const float tw = g_layer.text("+", true, h * 0.55f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text("+", true, h * 0.55f, x + (w - tw) / 2.f, y + h * 0.5f + h * 0.2f, LayerColor{110, 114, 160, 1.f}); }
 }
