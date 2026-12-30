@@ -46,6 +46,7 @@
 #include "psp_vr.h"
 #include <array>
 #include <chrono>
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
