@@ -2796,6 +2796,11 @@ static GeSceneFrame g_scene_out;   // the presented frame's (scene_tex 0 = none)
 static struct { bool on = false; float at[3] = {}; } g_ring_show;   // the lock-on marker the presented picture is still without (ring_over)
 void ge_draw_set_hud_mark(uint32_t a) { uint32_t none = 0; g_hud_mark_next.compare_exchange_strong(none, a & 0x0FFFFFFFu); }
 uint32_t ge_draw_take_hud_mark() { return g_hud_mark_next.exchange(0); }
+static std::atomic<bool> g_hide_hud{[] { const char* e = std::getenv("PSPRECOMP_NO_HUD"); return e && e[0] == '1'; }()};
+static std::chrono::steady_clock::time_point g_hud_mark_at{};   // the last list with a HUD (render thread)
+bool ge_draw_hide_hud() { return g_hide_hud.load(std::memory_order_relaxed); }
+void ge_draw_set_hide_hud(bool on) { g_hide_hud.store(on, std::memory_order_relaxed); }
+static bool hud_hidden_now() { return ge_draw_hide_hud() && std::chrono::steady_clock::now() - g_hud_mark_at < std::chrono::milliseconds(500); }   // (in a battle only: menus are game layers too)
 static void hud_free(int ti) {
     HudLayer& L = g_hud[ti];
     if (L.scene_tex && g_scene_out.scene_tex == L.scene_tex) g_scene_out = GeSceneFrame{};
@@ -3595,6 +3600,7 @@ static void ring_missing(const char* why) {   // the game's own marker is on the
 // Before the first 2D of a picture, or before the HUD split (it moves with the scene, so a generated frame must have it
 // there): the marker. True: this draw is a piece of the game's own, which the marker replaces.
 static bool ring_draw(uint8_t* rdram, const GeState& hud, GLuint fbo_tex, bool at_split = false) {
+    if (ge_draw_hide_hud()) return true;   // (the marker and the pieces it stands for)
     if (fbo_tex || (!at_split && !ge_vtype_through(hud.vertex_type)) || g_current_target < 0 || !is_main_key(g_targets[g_current_target].key)) return false;
     if (g_ring_cam != g_present_count) {
         if (const uint64_t id = hud.texture_enable && g_ring_cam != ~0u && g_present_count - g_ring_cam < 600u ? ge_texture_id_of(hud) : 0; id &&   /* (menus use the same sheet: only soon after a picture with a scene) */ std::find(g_ring_look.replaces.begin(), g_ring_look.replaces.end(), id) != g_ring_look.replaces.end()) ring_missing("no camera");
@@ -7165,6 +7171,7 @@ static void hi_start(int ti, float s) {
     hi_bound(ti);
 }
 void ge_draw_hud_split(uint8_t* rdram, const GeState& state) {
+    if (!g_ge_skip_draws) g_hud_mark_at = std::chrono::steady_clock::now();
     if (g_dyn_trace_n.load() > 0) std::fprintf(stderr, "[DT] ---- HUD MARK target %d\n", g_current_target);
     const int ti = g_current_target;
     if (g_ge_skip_draws || ti < 0 || !is_main_key(g_targets[ti].key)) return;
@@ -7224,7 +7231,7 @@ bool ge_draw_pointer_hold(uint8_t* rdram, int prim_type, int count) {
     if (g_ptr_run && ((vt == 0x98u && count == 6) || (vt == 0x81u && count == 4))) { g_ptr_held.push_back({st, prim_type, count}); return true; }   // the rest of the head, the trail
     g_ptr_run = false;
     if (vt != 0x98u || prim_type != 3 || count != 84 || old || ti < 0 || !is_main_key(g_targets[ti].key) || psp_vr::mode() != psp_vr::Mode::Off || g_ptr_held.size() >= 64) return false;
-    if (!(g_hi[ti].fbo && !g_hi[ti].on) && !g_scene_want.load(std::memory_order_relaxed)) return false;   // no layer of its own for the HUD
+    if (!ge_draw_hide_hud() && !(g_hi[ti].fbo && !g_hi[ti].on) && !g_scene_want.load(std::memory_order_relaxed)) return false;   // no layer of its own for the HUD
     uint64_t h = 0xcbf29ce484222325ull;   // its places (6 bytes a vertex, the last 3 and a half hold x, y, z), not its colour
     const uint8_t* v = rdram + psp_off(psp_ge_addr(st.vertex_addr));
     for (int i = 0; i < count; i++) for (int k = 2; k < 5; k++) h = (h ^ v[i * 6 + k]) * 0x100000001b3ull;
@@ -7235,6 +7242,7 @@ bool ge_draw_pointer_hold(uint8_t* rdram, int prim_type, int count) {
 }
 void ge_draw_pointer_release(uint8_t* rdram) {
     g_ptr_run = false;
+    if (ge_draw_hide_hud()) g_ptr_held.clear();   // (part of the HUD)
     if (g_ptr_held.empty()) return;
     static uint64_t pictures = 0; if (pictures++ % 1800 == 0) std::fprintf(stderr, "[FGPTR] the pointer is drawn with the HUD (%zu draws, picture %llu of it)\n", g_ptr_held.size(), (unsigned long long)pictures);
     GeState& st = ge_get_state_mut(); const GeState now = st;
@@ -9411,7 +9419,7 @@ static GLuint game_layer_texture(int& w, int& h, bool& premul, const LsShown** s
     {
         std::lock_guard<std::mutex> lk(g_gl_mu);
         g_gl_clock.picture(std::chrono::steady_clock::now());
-        if (g_gl_w > 0 && gl_now() - g_gl_time > std::chrono::milliseconds(g_gl_ttl)) { g_gl_px.clear(); g_gl_w = g_gl_h = 0; g_gl_dirty = true; g_gl_full = true; ls_end(); }
+        if (g_gl_w > 0 && (hud_hidden_now() || gl_now() - g_gl_time > std::chrono::milliseconds(g_gl_ttl))) { g_gl_px.clear(); g_gl_w = g_gl_h = 0; g_gl_dirty = true; g_gl_full = true; ls_end(); }
         sprites = g_ls_mode;
     }
     static std::chrono::steady_clock::time_point ls_shown_at{}, img_shown{};

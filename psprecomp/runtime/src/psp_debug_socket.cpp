@@ -5,6 +5,7 @@
 #include "psp_debug_socket.h"
 #include "psp_runtime.h"
 #include "psp_ge.h"
+#include "psp_ge_draw.h"
 #include "psp_tex_pack.h"
 
 #include <algorithm>
@@ -722,11 +723,12 @@ PspDebugReply psp_debug_handle_line(const char* line,
     }
     if (std::strcmp(line, "MARK") == 0) { psp_mark_request(); return make_ok_empty(); }   // the F2 key
     if (std::strncmp(line, "DCAM", 4) == 0) {
-        // DCAM: debug camera on / off; DCAM 0|1; DCAM RUN (game runs / stops); DCAM POSE <yaw deg> <pitch deg> <x> <y> <z> (in the game camera's eye space); DCAM LOOK <eye xyz> <target xyz> [zoom] (world space)
+        // DCAM: debug camera on / off; DCAM 0|1; DCAM RUN (game runs / stops); DCAM POSE <yaw deg> <pitch deg> <x> <y> <z> (in the game camera's eye space); DCAM LOOK <eye xyz> <target xyz> [zoom] (world space); DCAM HUD 0|1 (0 = Debug > Hide HUD on)
         const char* a = skip_spaces(line + 4);
         if (*a == '\0') psp_debug_cam_toggle();
         else if (*a == '0' || *a == '1') psp_debug_cam_set(*a == '1');
         else if (std::strncmp(a, "RUN", 3) == 0) psp_debug_cam_toggle_freeze();
+        else if (std::strncmp(a, "HUD ", 4) == 0) ge_draw_set_hide_hud(a[4] == '0');
         else if (std::strncmp(a, "POSE", 4) == 0) {
             double v[5] = {0, 0, 0, 0, 0};
             if (std::sscanf(a + 4, "%lf %lf %lf %lf %lf", &v[0], &v[1], &v[2], &v[3], &v[4]) != 5) return make_err("bad-args");

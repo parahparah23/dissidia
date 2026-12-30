@@ -2444,6 +2444,13 @@ bool trail_line(uint32_t ln) {
     return false;
 }
 bool trail_word(uint32_t a) { for (const SimRange& r : g_trail_cnt) if (a >= r.lo && a < r.hi) return true; return false; }
+// An actor's upper body bone list (netplay.cpp viewer_mask, +0xA00) belongs to this copy's model: with the host's list of a model with more bones, the motions wrote bones this model
+// does not have. PSPRECOMP_ROLLBACK_RS_BONES_OLD=1: patched as before. Check mp_rb_resync_bones.
+bool bone_word(uint32_t a) {
+    static const bool old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_BONES_OLD") != nullptr;
+    if (!old) for (const SimRange& r : sim_ranges()) if (r.hi - r.lo == 0x12D0u && a >= r.lo + 0xA00u && a < r.lo + 0xB98u) return true;
+    return false;
+}
 bool rs_line_out(uint32_t ln) {
     static const bool old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_STRUCT_FOREIGN_OLD") != nullptr;
     if (rs_stack_line(ln) || gelist_line(ln) || spark_line(ln) || (trail_line(ln) && !struct_line(ln))) return true;
@@ -3283,7 +3290,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     sim_ranges(); std::vector<std::pair<uint32_t, uint32_t>> trails; for (const SimRange& q : g_trail_cnt) { trails.push_back({q.lo, r32(q.lo)}); trails.push_back({q.lo + 4u, r32(q.lo + 4u)}); }   // (this copy's trail counts, compared after the patch)
     std::set<uint32_t> sph_ptr; if (!g.learn) for (uint32_t a = g_sph.lo; a < g_sph.hi; a += 4u) if (const uint32_t v = r32(a); !shared_ptr(v)) sph_ptr.insert(v);   // (heap pointers this copy's spheres hold: sphere_word)
     uint32_t sph_taken = 0, sph_left = 0;
-    uint32_t applied = 0, ptr_lines = 0, mixed_lines = 0, bb_kept = 0, bb_patched = 0, side_kept = 0;
+    uint32_t applied = 0, ptr_lines = 0, mixed_lines = 0, bones_kept = 0, bb_kept = 0, bb_patched = 0, side_kept = 0;
     const uint32_t em_pool = r32(EMIT_POOL_PTR), em_n = em_pool >= 0x08800000u && em_pool < 0x0A000000u ? r32(em_pool + 0x2680u) : ~0u;   // (this copy's own count of free projectile emitters, before the patch: see the pool below)
     // Every fighter's camera controller (camera manager *0x08B3D6B8 +0x6D0[8]) holds one per-viewer byte, +0x125 "this
     // is the on-screen camera" (docs/battle-engine/camera-hud.md 1.1). A resync keeps these bytes as this copy had them
@@ -3414,6 +3421,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
                 if (!bbw && (side >> (w / 4) & 1)) { if (theirs_w != mine_w) side_kept++; continue; }   // (the billboard words have their own rule and count below)
                 if (theirs_w != mine_w && sl_line && !rs_flags_old() && flag_word(0x08000000u + static_cast<uint32_t>(off + w))) continue;   // (by bits, below)
                 if (theirs_w != mine_w && !trail_old() && trail_word(0x08000000u + static_cast<uint32_t>(off + w))) continue;
+                if (theirs_w != mine_w && bone_word(0x08000000u + static_cast<uint32_t>(off + w))) { bones_kept++; continue; }
                 if (bbw && orb_bb_old()) bb_patched++;
                 if (bbw && !orb_bb_old()) { bb_kept++; continue; }
                 if ((ptrw && !sptr) || theirs_w == mine_w || (nw >> (w / 4) & 1)) {
@@ -3532,6 +3540,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     if (mb_mixed) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u lines of %u model blocks patched with the host's words of another block\n", g.f, mb_mixed, static_cast<uint32_t>(mb_hit.size()));
     if (fx_mixed) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u lines of handle-heap blocks patched that hold another copy's objects (allocated before the fight, or the header differs)\n", g.f, fx_mixed);
     if (bb_patched) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u EX sphere billboard buffer words patched (index / vertex counts: per copy)\n", g.f, bb_patched);
+    if (bones_kept) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u words of the upper body bone lists kept (this copy's models have other bones)\n", g.f, bones_kept);
     if (side_kept) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u differing words beside a checked structure kept (another object's)\n", g.f, side_kept);
     if (bb_kept) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u EX sphere billboard buffer words kept (per copy)\n", g.f, bb_kept);
     {   // the patched state of frame f against the host's check of that frame: equal = the resync repaired every

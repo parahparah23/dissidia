@@ -32,7 +32,7 @@ void basis(double R[3][3]) {        // columns: right, up, back (the eye looks d
 
 void note(const char* what) {
     std::fprintf(stderr, "[DCAM] %s\n", what);
-    ge_draw_toast(what, 2500);
+    if (!ge_draw_hide_hud()) ge_draw_toast(what, 2500);   // (a picture without HUD has no message either)
 }
 }  // namespace
 

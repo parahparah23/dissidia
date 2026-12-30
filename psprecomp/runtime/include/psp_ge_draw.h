@@ -148,6 +148,9 @@ void ge_draw_enable_lock_ring(bool on);
 GeInterpTag ge_interp_current_tag();                // render queue: the tag a list gets at enqueue
 void ge_interp_list_tag(const GeInterpTag& tag);    // render thread: the tag of the list about to be processed
 // ---- The scene without HUD, and the HUD layer (frame generation; Vulkan renderer only) ----
+/// Debug > Hide HUD (pictures; PSPRECOMP_NO_HUD=1 starts with it on, never saved): while on, what follows a list's HUD mark is not drawn, nor the game layer while such lists come (every renderer).
+bool ge_draw_hide_hud();
+void ge_draw_set_hide_hud(bool on);
 /// The game thread, before a list is enqueued: the HUD begins at this address of it (0 = none). The first call for a list counts.
 void ge_draw_set_hud_mark(uint32_t list_addr);
 uint32_t ge_draw_take_hud_mark();                    // render queue: at enqueue

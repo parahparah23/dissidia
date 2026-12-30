@@ -6797,7 +6797,7 @@ void psp_settings_tick() {
                 if (!g_open.load()) { if (stage == 0) { set_open(true); g_gate_dirty.store(true); } }
                 else if (!g_closing) {
                     static const struct { const char* name; int cat, sub; } k_pages[] = {{"skins", PAGE_MODS, PAGE_PICKS}, {"modsinst", PAGE_MODS, PAGE_MODINST}, {"mods", PAGE_MODS, -1}, {"netadv", PAGE_NETWORK, PAGE_ADV_NET},
-                        {"ctrladv", PAGE_CONTROLS, PAGE_ADV_CTRL}, {"ctrl", PAGE_CONTROLS, -1}, {"gfxadv", PAGE_GRAPHICS, PAGE_ADV_GFX}, {"gfxvr", PAGE_DISPLAY, -1}, {"gpu", PAGE_GPU, -1}, {"gfx", PAGE_GRAPHICS, -1}, {"fxadv", PAGE_EFFECTS, PAGE_ADV_FX}, {"vib", PAGE_CONTROLS, PAGE_VIB}, {"credits", PAGE_SYSTEM, PAGE_CREDITS}};
+                        {"ctrladv", PAGE_CONTROLS, PAGE_ADV_CTRL}, {"ctrl", PAGE_CONTROLS, -1}, {"gfxadv", PAGE_GRAPHICS, PAGE_ADV_GFX}, {"gfxvr", PAGE_DISPLAY, -1}, {"gpu", PAGE_GPU, -1}, {"gfx", PAGE_GRAPHICS, -1}, {"fxadv", PAGE_EFFECTS, PAGE_ADV_FX}, {"vib", PAGE_CONTROLS, PAGE_VIB}, {"credits", PAGE_SYSTEM, PAGE_CREDITS}, {"debug", PAGE_DEBUG, -1}};
                     int pick = -1;
                     for (int k = 0; k < int(sizeof k_pages / sizeof k_pages[0]) && pick < 0; k++) { const size_t n = std::strlen(k_pages[k].name); if (!std::strncmp(spec, k_pages[k].name, n) && (!spec[n] || spec[n] == ':')) pick = k; }
                     if (pick >= 0) {

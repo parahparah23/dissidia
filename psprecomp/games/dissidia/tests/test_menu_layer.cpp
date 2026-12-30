@@ -55,12 +55,13 @@ struct Rng { uint32_t s; uint32_t operator()(uint32_t n) { s = s * 1664525u + 10
 uint32_t g_tile[64 * 64];
 void prim(MenuLayer& L, Rng& r, float dx) {
     const LayerColor c{r.f(0, 255), r.f(0, 255), r.f(0, 255), r.f(0.05f, 1.2f)}; const float x = r.f(-20, 470) + dx, y = r.f(-10, 268);
-    switch (r(7)) {
+    switch (r(8)) {
         case 0: L.band(x, y, x + r.f(1, 200), y + r.f(0.4f, 40), [&](float, float) { return c; }); break;
         case 1: { const float w = r.f(5, 300); L.band(x, y, x + w, y + r.f(0.4f, 60), [&](float u, float v) { LayerColor k = c; k.a *= std::min(1.f, std::max(0.f, (u - x) / w)); k.r += v; return k; }); break; }
         case 2: L.glow(x, y, r.f(1, 40), c); break;
         case 3: L.image(g_tile, 64, 64, int(r(20)), int(r(20)), 1 + int(r(40)), 1 + int(r(40)), x, y, r.f(2, 80), r.f(2, 60), r.f(0.1f, 1.f)); break;
         case 4: L.text("Some words " + std::to_string(r(50)), r(2), r.f(4, 14), x, y, c); break;
+        case 7: L.logo_word("RECOMPILED", r.f(8, 16), 1.7f, x, y, r.f(0, 1), r(2) ? r.f(0, 1) : -1.f, r(2)); break;
         case 5: L.serif_caps("Settings " + std::to_string(r(9)), r.f(6, 16), 0.8f, 0.5f, x, y, c); break;
         default: L.note(77); L.notef(x); L.notef(y); L.notef(c.r); L.notef(c.a); if (L.want_raster()) for (int i = 0; i < 30; i++) for (int j = 0; j < 40; j++) L.blend(int(L.PX(x)) + j, int(L.PY(y)) + i, c.r, c.g, c.b, c.a * float(i) / 30.f);
     }

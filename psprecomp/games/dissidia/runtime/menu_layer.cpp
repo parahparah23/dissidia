@@ -12,6 +12,7 @@
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_OUTLINE_H
+#include FT_MULTIPLE_MASTERS_H
 #include <tuple>
 
 #include <cmath>
@@ -26,6 +27,8 @@
 
 extern const unsigned char psp_ui_font_bodyb[];   // runtime/assets/embed_fonts.cmake (Crimson Text SemiBold)
 extern const unsigned long psp_ui_font_bodyb_len;
+extern const unsigned char psp_ui_font_cinzel[];
+extern const unsigned long psp_ui_font_cinzel_len;
 extern const unsigned char psp_sans_regular[], psp_sans_bold[];   // Noto Sans: the game text's face where the host has none
 extern const unsigned long psp_sans_regular_len, psp_sans_bold_len;
 
@@ -35,7 +38,7 @@ namespace {
 
 struct Faces {
     FT_Library lib = nullptr;
-    FT_Face reg = nullptr, bold = nullptr, serif = nullptr;
+    FT_Face reg = nullptr, bold = nullptr, serif = nullptr, roman = nullptr;
     std::vector<uint8_t> reg_bytes, bold_bytes;
 };
 bool read_file(const std::string& p, std::vector<uint8_t>* out) {
@@ -56,6 +59,7 @@ Faces& faces() {
     std::call_once(once, [] {
         if (FT_Init_FreeType(&f.lib)) { f.lib = nullptr; return; }
         FT_New_Memory_Face(f.lib, psp_ui_font_bodyb, FT_Long(psp_ui_font_bodyb_len), 0, &f.serif);
+        if (FT_New_Memory_Face(f.lib, psp_ui_font_cinzel, FT_Long(psp_ui_font_cinzel_len), 0, &f.roman) == 0) { FT_Fixed w = 700 << 16; FT_Set_Var_Design_Coordinates(f.roman, 1, &w); }   // bold (no variable fonts in this FreeType: regular)
         // The same faces sceFont uses (psp_hle_font.cpp ft_init): the embedded Noto Sans on Android / Windows and wherever the host
         // has no font, the host file elsewhere; PSPRECOMP_FONT (a file) wins, PSPRECOMP_FONT=embedded forces Noto.
         std::string reg, bold;
@@ -668,6 +672,81 @@ float MenuLayer::serif_caps(const std::string& str, float em, float small, float
         }
     }
     return (pen - pen0) / S() - track;
+}
+
+namespace {
+// The shapes of a logo_word at one size, coverage 0..1: the letters, the rim around them and the soft edge around that.
+struct WordMask { int w = 0, h = 0, top = 0, base = 0, pad = 0; std::vector<float> ink, rim, edge; };
+const WordMask& word_mask(FT_Face face, const std::string& s, unsigned px, float track, float unit) {
+    static std::map<std::tuple<std::string, unsigned, float, float>, WordMask> cache;
+    const auto key = std::make_tuple(s, px, track, unit);
+    if (const auto it = cache.find(key); it != cache.end()) return it->second;
+    if (cache.size() > 8) cache.clear();   // (one per window size)
+    WordMask& m = cache[key];
+    FT_Set_Pixel_Sizes(face, 0, FT_UInt(px));
+    float pen = 0.f; int up = 0, down = 0;
+    for (unsigned char ch : s) { const CGlyph& g = cached_glyph(face, px, FT_Get_Char_Index(face, ch)); pen += g.advance + track; up = std::max(up, g.top); down = std::max(down, g.rows - g.top); }
+    const float R = 0.95f * unit; const int blur = std::max(1, int(std::lround(1.3f * unit)));
+    m.pad = int(std::ceil(R)) + 2 * blur + 1; m.w = int(std::ceil(pen - track)) + 2 * m.pad; m.h = up + down + 2 * m.pad; m.top = m.pad; m.base = m.pad + up;
+    m.ink.assign(size_t(m.w) * size_t(m.h), 0.f); m.rim = m.ink;
+    pen = 0.f;
+    for (unsigned char ch : s) {
+        const CGlyph& g = cached_glyph(face, px, FT_Get_Char_Index(face, ch));
+        for (int r = 0; r < g.rows && !g.buf.empty(); r++) for (int q = 0; q < g.width; q++) {
+            const int x = m.pad + int(std::lround(pen)) + g.left + q, y = m.base - g.top + r;
+            if (x >= 0 && x < m.w && y >= 0 && y < m.h) { float& p = m.ink[size_t(y) * size_t(m.w) + size_t(x)]; p = std::max(p, g.buf[size_t(r) * size_t(g.pitch) + size_t(q)] / 255.f); }
+        }
+        pen += g.advance + track;
+    }
+    const int n = int(std::ceil(R));
+    for (int dy = -n; dy <= n; dy++) for (int dx = -n; dx <= n; dx++) {
+        const float k = std::min(1.f, R + 0.5f - std::sqrt(float(dx * dx + dy * dy)));
+        if (k > 0.f) for (int y = n; y < m.h - n; y++) for (int x = n; x < m.w - n; x++) { float& p = m.rim[size_t(y) * size_t(m.w) + size_t(x)]; p = std::max(p, k * m.ink[size_t(y + dy) * size_t(m.w) + size_t(x + dx)]); }
+    }
+    m.edge = m.rim; std::vector<float> t(m.edge.size());
+    for (int pass = 0; pass < 4; pass++) {   // twice across, twice down
+        const int step = pass & 1 ? m.w : 1;
+        for (int y = 0; y < m.h; y++) for (int x = 0; x < m.w; x++) {
+            float a = 0.f; const int at = pass & 1 ? y : x, end = pass & 1 ? m.h : m.w;
+            for (int i = std::max(-blur, -at); i <= std::min(blur, end - 1 - at); i++) a += m.edge[size_t(y * m.w + x + i * step)];
+            t[size_t(y * m.w + x)] = a / float(2 * blur + 1);
+        }
+        m.edge.swap(t);
+    }
+    return m;
+}
+}  // namespace
+
+float MenuLayer::logo_word(const std::string& s, float em, float track, float cx, float baseline, float shown, float gleam, bool light) {
+    psp_spike::Scope pf_spk_(psp_spike::P_HUD);
+    const FT_Face face = faces().roman;
+    if (!face || shown <= 0.f) return 0.f;
+    std::lock_guard<std::mutex> lk(g_text_mu);
+    const float u = S();
+    const WordMask& m = word_mask(face, s, unsigned(std::lround(em * u)), track * u, u);
+    const float width = float(m.w - 2 * m.pad) / u;
+    if (cache_on_) { note(8); notef(em); notef(track); notef(cx); notef(baseline); notef(shown); notef(gleam); note(light); note_state(); for (unsigned char ch : s) note(ch); if (!gate()) return width; }
+    const int x0 = int(std::lround(PX(cx))) - m.w / 2, y0 = int(std::lround(PY(baseline))) - m.base;
+    const float soft = 26.f * u, edge = shown * (float(m.w) + soft), band = 5.f * u, mid = -3.f * band + gleam * (float(m.w) + 6.f * band);
+    for (int y = 0; y < m.h; y++) {
+        const float v = std::clamp(float(y - m.top) / float(std::max(1, m.base - m.top)), 0.f, 1.f);   // 0 the letters' top, 1 their foot
+        const float lit = std::exp(-(v - 0.46f) * (v - 0.46f) / 0.022f);
+        for (int x = 0; x < m.w; x++) {
+            const size_t i = size_t(y) * size_t(m.w) + size_t(x);
+            if (m.edge[i] < 0.004f) continue;
+            const float w = std::clamp((edge - float(x)) / soft, 0.f, 1.f), a = w * w * (3.f - 2.f * w);
+            if (gleam >= 0.f) {
+                const float d = (float(x) + 0.45f * float(y) - mid) / band, k = std::exp(-d * d) * a;
+                if (k > 0.004f && m.rim[i] > 0.f) put(x0 + x, y0 + y, 255, 252, 236, k * (0.55f * m.rim[i] + 0.4f * m.ink[i]));
+                continue;
+            }
+            if (!light) put(x0 + x, y0 + y, 255, 255, 255, a * std::min(1.f, 1.5f * m.edge[i]));
+            if (m.rim[i] > 0.f) put(x0 + x, y0 + y, 236.f - 44.f * v, 214.f - 46.f * v, 146.f - 46.f * v, a * m.rim[i]);
+            const float g = light ? 205.f + 50.f * lit : 26.f + 128.f * lit;
+            if (m.ink[i] > 0.f) put(x0 + x, y0 + y, g + 3.f, g, g - 3.f, a * m.ink[i]);
+        }
+    }
+    return width;
 }
 
 // px_ -> out_ (RGBA8) for a rectangle (inclusive pixels). A pixel nothing touched stays 0.

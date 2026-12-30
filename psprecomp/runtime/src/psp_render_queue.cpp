@@ -512,7 +512,7 @@ void render_queue_process() {
                     entry.stall_addr);
                 if (g_ge_hud_mark) ge_draw_pointer_release(entry.rdram);   // (a list that ended before its mark)
                 g_ge_skip_draws = false;
-                g_ge_hud_mark = 0;
+                g_ge_hud_mark = 0; g_ge_hud_hidden = false;
             }
             if (take) {
                 GeTakeFrame frame;

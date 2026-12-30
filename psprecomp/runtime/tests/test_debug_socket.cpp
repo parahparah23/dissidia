@@ -41,6 +41,7 @@ static std::string g_test_key;   // what K last asked for
 bool psp_input_test_key(const char* name, bool down) { g_test_key = std::string(down ? "+" : "-") + name; return std::strcmp(name, "Nokey") != 0; }
 // debug camera (psp_debug_cam.cpp needs SDL): the DCAM commands only
 void psp_debug_cam_set(bool) {}
+void ge_draw_set_hide_hud(bool) {}
 void psp_debug_cam_toggle() {}
 void psp_debug_cam_toggle_freeze() {}
 void psp_mark_request() {}

@@ -364,7 +364,7 @@ Wine (`WINEDEBUG=-all`, command line only) produced the identical ELF as well.
 - **Menu entry**: after an install the wizard writes `~/.local/share/applications/dissidia-012.desktop` (Linux; icon = the disc's
   ICON0.PNG copied to `<workdir>/icon.png`) or a Start Menu `.lnk` (Windows, created through PowerShell's WScript.Shell). It runs
   `DissidiaRecomp --launch`, so an update check comes first. An existing install gets the entry the next time the wizard starts.
-- **Window title**: a game module names its window with `psp_set_window_title()` (Dissidia: "Dissidia 012 Duodecim Final Fantasy").
+- **Window title**: a game module names its window with `psp_set_window_title()` (Dissidia: "Dissidia 012 Recompiled").
 - **Undub disc images made with xorriso/mkisofs**: file names longer than 8.3 live only in the Rock Ridge `NM` records
   (`PACKAGE_INFO.BIN` is `PACKAGE_.BIN` in the plain ISO 9660 tree). `setup_from_iso.Iso9660` now reads them.
 - **Settings menu**: the Voice Language row appears when `voice_jp/` exists next to `ms0`, Texture Pack (and Delete a Texture Pack) when a pack is installed in `mods/texpacks/` (or an older release's `mods/textures/`).
@@ -401,7 +401,7 @@ and Steam entries made for the old path keep working; the menu entry is rewritte
 runs on the moved folder as before (`update.py apply --root <install>/setup/v<version>`). Only `install.ini` (the pointer to
 the install) stays in the per-user folder. `PSPRECOMP_SETUP_NO_RELOCATE=1` keeps the old behaviour.
 
-Naming: players see **Dissidia Recomp** (window titles, release files `DissidiaRecomp-*`, program `DissidiaRecomp[.exe]`, unpack folder
+Naming: players see **Dissidia 012 Recompiled** (window titles, release files `DissidiaRecomp-*`, program `DissidiaRecomp[.exe]`, unpack folder
 `DissidiaRecomp`). Internal names (crates, `psprecomp` recompiler binary, `PSPRECOMP_*` variables, CMake targets) are unchanged.
 
 ## Separate installer and game releases (16 Dec; PC and Android built)

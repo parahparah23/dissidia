@@ -552,7 +552,7 @@ std::vector<Step> plan_steam(const Layout& l, const std::string& workdir) {
     Step st;
     st.label = "Adding the game to Steam";
     st.explain = "Adds a shortcut to your Steam library. Steam closes for a moment and starts again.";
-    st.argv = {l.python, join(l.game_dir, "tools/steam_shortcut.py"), exe, "--name", "Dissidia 012 Duodecim Final Fantasy",
+    st.argv = {l.python, join(l.game_dir, "tools/steam_shortcut.py"), exe, "--name", "Dissidia 012 Recompiled",
                "--launch-options=--launch", "--yes", "--icon", join(l.game_dir, "icon/icon.png"),
                "--pic1", join(workdir, "disc0/PSP_GAME/PIC1.PNG")};
     st.env = {{"PYTHONUNBUFFERED", "1"}};
@@ -984,7 +984,7 @@ bool create_shortcut(const std::string& workdir, const std::string& root, std::s
     if (is_file(icon)) fs::copy_file(icon, icon_copy, fs::copy_options::overwrite_existing, ec);
     std::string ico_copy = join(workdir, "icon.ico");
     if (is_file(icon_ico)) fs::copy_file(icon_ico, ico_copy, fs::copy_options::overwrite_existing, ec);
-    const std::string name = "Dissidia 012 Duodecim Final Fantasy";
+    const std::string name = "Dissidia 012 Recompiled";
 #ifdef _WIN32
     const char* appdata = std::getenv("APPDATA");
     if (!appdata) { if (error) *error = "APPDATA is not set"; return false; }
@@ -999,6 +999,7 @@ bool create_shortcut(const std::string& workdir, const std::string& root, std::s
         if (error) *error = "could not create " + lnk;
         return false;
     }
+    fs::remove(join(dir, "Dissidia 012 Duodecim Final Fantasy.lnk"), ec);   // the entry under the name used up to v0.1.39
     if (where) *where = lnk;
     return true;
 #else
@@ -1337,10 +1338,10 @@ std::vector<std::string> uninstall_targets(const std::string& workdir) {
     t.push_back(data_dir().string());
 #ifdef _WIN32
     if (const char* l = std::getenv("LOCALAPPDATA")) { t.push_back(join(l, "dissidia-vk")); t.push_back(join(l, "DissidiaRecomp")); }
-    if (const char* a = std::getenv("APPDATA")) { t.push_back(join(a, "psprecomp")); t.push_back(join(a, "Microsoft\\Windows\\Start Menu\\Programs\\Dissidia 012 Duodecim Final Fantasy.lnk"));
+    if (const char* a = std::getenv("APPDATA")) { t.push_back(join(a, "psprecomp")); t.push_back(join(a, "Microsoft\\Windows\\Start Menu\\Programs\\Dissidia 012 Duodecim Final Fantasy.lnk")); t.push_back(join(a, "Microsoft\\Windows\\Start Menu\\Programs\\Dissidia 012 Recompiled.lnk"));
                                                   t.push_back(join(a, "Microsoft\\Windows\\Start Menu\\Programs\\Dissidia 012 Installer.lnk")); }
     const std::string h = home_dir();
-    if (!h.empty()) { t.push_back(join(h, "Desktop\\Dissidia 012 Duodecim Final Fantasy.lnk")); t.push_back(join(h, "Desktop\\Dissidia 012 Installer.lnk")); }
+    if (!h.empty()) { t.push_back(join(h, "Desktop\\Dissidia 012 Duodecim Final Fantasy.lnk")); t.push_back(join(h, "Desktop\\Dissidia 012 Recompiled.lnk")); t.push_back(join(h, "Desktop\\Dissidia 012 Installer.lnk")); }
 #else
     const std::string h = home_dir();
     const char* xc = std::getenv("XDG_CACHE_HOME");

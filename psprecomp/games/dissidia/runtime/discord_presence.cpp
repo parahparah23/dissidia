@@ -180,8 +180,8 @@ bool provide(psp_discord::Activity* out) {
     if (!g_ram) return false;
     const int64_t t = now_ms();
     out->large_image = kIcon;
-    out->large_text = "Dissidia Recomp " + psp_release_version();
-    out->buttons = {{"Dissidia Recomp on GitHub", kProjectUrl}};
+    out->large_text = "Dissidia 012 Recompiled " + psp_release_version();
+    out->buttons = {{"Dissidia 012 Recompiled on GitHub", kProjectUrl}};
     const int group = psp_adhoc_group_size();
     std::vector<std::string> others;
     if (group >= 2) {

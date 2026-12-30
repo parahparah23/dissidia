@@ -768,6 +768,36 @@ void title_ink_update() {
     std::fprintf(stderr, "[MENUSET] title lettering from the HD sheet: colour %.0f %.0f %.0f, size x%.2f, baseline %+.1f\n", g_title_ink[0], g_title_ink[1], g_title_ink[2], g_title_scale, g_title_dy);
 }
 
+// This project's own word under the logo's "012": it wipes in from the left with a light running over it, thin blades grow out to both sides, and the light comes
+// back every few seconds.
+// shortcut: not in a headset, where this layer hangs with the rows, far from the logo; give the word a piece of its own in vr_title.cpp when it is wanted there.
+void draw_title_word(float up) {
+    static const bool off = [] { const char* e = std::getenv("PSPRECOMP_TITLE_WORD"); return e && e[0] == '0'; }();
+    if (off || psp_vr::headset()) return;
+    using dissidia::LayerColor;
+    constexpr float kMid = 239.f, kFoot = 225.5f, kIn = 1.1f, kGleam = 1.3f, kEvery = 8.f;
+    const float in = std::min(1.f, up / kIn), shown = 1.f - (1.f - in) * (1.f - in);
+    const bool light = 0.3f * g_title_ink[0] + 0.59f * g_title_ink[1] + 0.11f * g_title_ink[2] > 128.f;   // a pack with a dark title
+    const float half = 0.5f * g_layer.logo_word("RECOMPILED", 14.5f, 1.7f, kMid, kFoot, shown, -1.f, light) + 5.f;
+    const float g = std::clamp((up - 0.6f) / 0.7f, 0.f, 1.f), len = 26.f * (1.f - (1.f - g) * (1.f - g) * (1.f - g)), y = kFoot - 5.1f;
+    if (len > 0.5f) for (const float s : {-1.f, 1.f}) {   // thick at the word, to a point outside
+        std::vector<dissidia::MenuLayer::Point> tri;
+        const auto blade = [&](float thick, float reach, LayerColor c) {
+            const LayerColor o{c.r, c.g, c.b, 0.f};
+            const float a = kMid + s * (half - 1.5f * thick), m = kMid + s * (half + 2.f), e = kMid + s * (half + reach);
+            for (const float d : {-1.f, 1.f}) {   // each half: solid on the middle line, clear at the edge
+                const dissidia::MenuLayer::Point pa{a, y, c}, pm{m, y, c}, pe{e, y, c}, q{m, y + d * thick, c}, qa{a - s * 0.5f, y, o}, qm{m, y + d * (thick + 0.35f), o}, qe{e + s * 0.6f, y, o};
+                for (const auto& p : {pa, pm, q, pm, pe, q, pa, q, qa, qa, q, qm, q, pe, qm, qm, pe, qe}) tri.push_back(p);
+            }
+        };
+        blade(1.25f, len + 1.5f, light ? LayerColor{150, 126, 70, 1.f} : LayerColor{222, 198, 128, 1.f});
+        blade(0.55f, len, light ? LayerColor{240, 240, 240, 1.f} : LayerColor{34, 28, 26, 1.f});
+        g_layer.mesh(tri);
+    }
+    const float t = up < kEvery ? up - 0.25f : std::fmod(up, kEvery);
+    if (t > 0.f && t < kGleam) g_layer.logo_word("RECOMPILED", 14.5f, 1.7f, kMid, kFoot, shown, t / kGleam, light);
+}
+
 // The fourth row: its label, and the underline copied from a row of the game's own picture (src node: a retail row that
 // is not selected), so the line looks like the others whatever texture pack draws them.
 void draw_title_row(float nx, float ny, float srcx, float srcy) {
@@ -785,6 +815,9 @@ void draw_title_row(float nx, float ny, float srcx, float srcy) {
     if (psp_vr::headset())   // the white glow the sheet's labels have: over the water it shows (the flat title is white)
         for (const float r : {1.6f, 0.8f}) for (int i = 0; i < 8; i++) label(r * std::cos(0.785398f * float(i)), r * std::sin(0.785398f * float(i)), LayerColor{255, 255, 255, 0.22f * appear});
     label(0, 0, LayerColor{g_title_ink[0], g_title_ink[1], g_title_ink[2], appear});
+    static float up = 0.f;   // seconds the rows are up
+    up = dt >= 0.1f ? 0.f : up + dt;
+    draw_title_word(up);
     g_layer.publish();
 }
 

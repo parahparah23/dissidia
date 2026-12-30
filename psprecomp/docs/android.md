@@ -32,7 +32,7 @@ On a Quest 3 or 3S the same app builds and installs the VR version (experimental
 `DissidiaRecomp-Setup-android.apk` (a release asset) is an Android app that builds the game **on the phone** from your own disc image and installs it.
 No PC or terminal is involved. The app downloads its build tools (the game part of the release, below) itself.
 
-1. Install the setup APK (allow your browser or file manager to install apps once) and open "Dissidia Recomp Setup". The first start unpacks its own files and
+1. Install the setup APK (allow your browser or file manager to install apps once) and open "Dissidia 012 Recompiled Setup". The first start unpacks its own files and
    downloads the build tools (a network is needed once; "Build tools needed" on the start page tries again).
 2. **Build the game** explains what to pick, then opens Android's own file picker: choose your disc image (`.iso`/`.cso`) anywhere (SD card, Download...). The picker hands the
    app an open file, so no storage permission is needed to read it. "Use the simple browser instead" (on the page shown while the picker is open) is a built-in fallback (needs "all files access").

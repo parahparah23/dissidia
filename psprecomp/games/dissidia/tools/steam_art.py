@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""steam_art.py - draw the Steam library artwork for the native build ("Dissidia 012 Duodecim Recompiled").
+"""steam_art.py - draw the Steam library artwork for the native build ("Dissidia 012 Recompiled").
 
     steam_art.py --pic1 <disc0>/PSP_GAME/PIC1.PNG [--out DIR]
 
@@ -15,7 +15,7 @@ The pictures are drawn once (on the Mac) and the results are committed; the Deck
 (steam_shortcut.py), so it needs no Pillow.
 
 Art: the game's own XMB background (PIC1.PNG, the crystal sea) with its "Duodecim 012" logo painted out, enlarged
-and softened, plus the DISSIDIA / DUODECIM RECOMPILED title. Title font: Cinzel (SIL OFL, fonts/ next to the output folder).
+and softened, plus the DISSIDIA / 012 RECOMPILED title. Title font: Cinzel (SIL OFL, fonts/ next to the output folder).
 Requires Pillow and numpy.
 """
 import argparse
@@ -33,7 +33,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 HERE = os.path.dirname(os.path.abspath(__file__))
 STEAM = os.path.normpath(os.path.join(HERE, "..", "steam"))
 FONTS = os.path.join(STEAM, "fonts")
-TITLE, SUBTITLE = "DISSIDIA", "DUODECIM RECOMPILED"
+TITLE, SUBTITLE = "DISSIDIA", "012 RECOMPILED"
 
 # ------------------------------------------------------------------ background
 

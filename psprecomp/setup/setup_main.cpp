@@ -2661,7 +2661,7 @@ static std::string unpack_payload_with_window(const std::filesystem::path& exe, 
     video_hints();
     const std::string try_file = pref_dir() + "render.try";
     if (!quiet && SDL_Init(SDL_INIT_VIDEO) == 0) {
-        win = SDL_CreateWindow("Dissidia Recomp", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 560, 170, SDL_WINDOW_ALLOW_HIGHDPI);
+        win = SDL_CreateWindow("Dissidia 012 Recompiled", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 560, 170, SDL_WINDOW_ALLOW_HIGHDPI);
         if (win) {
             set_icon(win);
             ren = make_renderer(win, try_file);
@@ -2679,7 +2679,7 @@ static std::string unpack_payload_with_window(const std::filesystem::path& exe, 
         if (win && (pct != last || (!view.still && t - drawn >= 40))) {
             SDL_Event ev;
             while (SDL_PollEvent(&ev)) {}
-            if (pct != last) SDL_SetWindowTitle(win, ("Dissidia Recomp: preparing " + std::to_string(pct) + "%").c_str());
+            if (pct != last) SDL_SetWindowTitle(win, ("Dissidia 012 Recompiled: preparing " + std::to_string(pct) + "%").c_str());
             if (ren) {
                 view.small_window("Preparing", "Unpacking the build tools. This happens once.", (float)f, (double)t);
                 SDL_RenderPresent(ren);
@@ -2799,7 +2799,7 @@ int main(int argc, char** argv) {
             std::string err = unpack_payload_with_window(self, pl, dest, headless || !unpack_to.empty());
             if (!err.empty()) {
                 std::fprintf(stderr, "error: %s\n", err.c_str());
-                if (unpack_to.empty()) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dissidia Recomp", ("Could not unpack the setup files:\n" + err).c_str(), nullptr);
+                if (unpack_to.empty()) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dissidia 012 Recompiled", ("Could not unpack the setup files:\n" + err).c_str(), nullptr);
                 return 1;
             }
             if (!unpack_to.empty()) { std::printf("unpacked to %s\n", dest.string().c_str()); return 0; }
@@ -2943,7 +2943,7 @@ int main(int argc, char** argv) {
     const int most_w = std::max(640, area.w - 32), most_h = std::max(360, area.h - 64);
     int w = std::max(1280, area.w * 2 / 3);
     w = std::min(w, std::min(most_w, most_h * 16 / 9));
-    app.win = SDL_CreateWindow("Dissidia Recomp", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, w * 9 / 16, SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+    app.win = SDL_CreateWindow("Dissidia 012 Recompiled", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, w * 9 / 16, SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
     if (!app.win) { std::fprintf(stderr, "cannot create a window: %s\n", SDL_GetError()); return 1; }
     SDL_SetWindowMinimumSize(app.win, std::min(960, w), std::min(540, w * 9 / 16));
     set_icon(app.win);
@@ -2954,7 +2954,7 @@ int main(int argc, char** argv) {
     if (!app.ren) {
         const std::string why = "Cannot draw the window: " + (gerr.empty() ? std::string(SDL_GetError()) : gerr);
         std::fprintf(stderr, "%s\n", why.c_str());
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dissidia Recomp", why.c_str(), nullptr);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dissidia 012 Recompiled", why.c_str(), nullptr);
         return 1;
     }
     app.v.still = app.reduced || app.v.g.software;
