@@ -63,12 +63,12 @@ bool scene_share_open(const Bytes& share, const std::string& code, const std::fu
         if (!dissidia::apply_delta(Bytes(p.delta, p.delta + p.n), src, p.size, &got)) { *why = "it does not fit the disc's " + asset; return false; }
         if (p.kind == 's') { out->shots = std::move(got); continue; }
         if (!model) {
-            if (!skin_model_check(got, why)) return false;
+            if (!skin_model_check(got, why, kMaxModel)) return false;
             if (!skin_rig_only_scenes(got, retail)) { *why = "it changes other cameras than the victory and defeat ones"; return false; }
             out->rig = std::move(got);
             continue;
         }
-        if (!skin_model_check(got, why)) return false;
+        if (!skin_model_check(got, why, kMaxModel)) return false;
         if (!skin_model_same_travel(got, retail)) { *why = "it moves in another way than the disc's model"; return false; }
         if (!skin_model_only_scenes(got, retail)) { *why = "it changes other motions than NT's scenes"; return false; }
         if (!skin_model_same_hits(got, retail, skin_hit_bones(objx, retail))) { *why = "it has other hit bones than the disc's model"; return false; }

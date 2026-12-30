@@ -10,7 +10,7 @@
 namespace dissidia_skins::gmo {
 
 using Bytes = std::vector<uint8_t>;
-constexpr size_t kMaxBytes = 3u * 1024 * 1024;
+constexpr size_t kMaxBytes = 3u * 1024 * 1024, kMaxFile = 2 * kMaxBytes;   // a skin; any model file read here (one with NT's scenes: scene_net.cpp)
 enum : uint16_t { FILE_ = 2, MODEL = 3, BONE = 4, PART = 5, MESH = 6, ARRAYS = 7, MATERIAL = 8, LAYER = 9, TEXTURE = 10, MOTION = 11, FCURVE = 12 };
 enum : uint16_t { IMAGE = 0x8013, PARENT = 0x8041, VISIBILITY = 0x8042, BLEND_BONES = 0x8044, BLEND_OFFSETS = 0x8045, DRAW_PART = 0x804E, SET_MATERIAL = 0x8061,
                   BLEND_SUBSET = 0x8062, DRAW_ARRAYS = 0x8066, SET_TEXTURE = 0x8091, FRAME_LOOP = 0x80B1, FRAME_RATE = 0x80B2, ANIMATE = 0x80B3 };
@@ -61,7 +61,7 @@ inline bool parse(const Bytes& b, size_t at, size_t end, int depth, std::vector<
 }
 
 inline bool parse_file(const Bytes& b, Chunk* file, std::string* why) {
-    if (b.size() > kMaxBytes) return fail(why, "larger than 3 MB");
+    if (b.size() > kMaxFile) return fail(why, "larger than 6 MB");
     if (b.size() < 32 || std::memcmp(b.data(), "OMG.00.1PSP", 11) != 0) return fail(why, "not a model file");
     std::vector<Chunk> top;
     if (!parse(b, 16, b.size(), 0, &top, why)) return false;

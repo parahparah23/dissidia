@@ -176,6 +176,26 @@ bool scene_fits(const std::string& code) {
         }
     return true;
 }
+// Online a fighter model that the match has not agreed on (switched off, refused, a teammate's, a CPU's or a later one's) gets the disc's bones: the game
+// keeps things for every bone in the state that all copies must share.
+void plain_file_read(const dissidia::Override& o, int64_t off, uint32_t n, uint8_t* dest) {
+    if (o.asset.back() != 'o' || scene_code(o.asset).empty() || !(g_scene_match || psp_adhoc_in_session()) || g_scene_agreed.count(o.asset)) return;
+    static std::map<std::string, std::map<uint32_t, uint32_t>> have;   // file -> the words to change
+    auto [it, fresh] = have.try_emplace(o.file);
+    if (fresh) {
+        std::ifstream f(std::filesystem::u8path(o.file), std::ios::binary);
+        const std::vector<uint8_t> own{std::istreambuf_iterator<char>(f), {}};
+        std::vector<uint8_t> disc;
+        std::string why = "not on the disc";
+        if (dissidia::read_asset(g_data_dir, "", o.asset, &disc)) it->second = dissidia::nt_plain_words(own, disc, &why);
+        if (!it->second.empty() || !why.empty()) std::fprintf(stderr, "[NTSCENES] %s: %s\n", o.asset.c_str(), why.empty() ? "the disc's bones for this match" : ("its bones stay as they are (" + why + ")").c_str());
+    }
+    for (auto w = it->second.lower_bound(uint32_t(std::max<int64_t>(0, off - int64_t(o.start) - 3))); w != it->second.end(); ++w) {
+        const int64_t at = int64_t(o.start) + w->first - off;
+        if (at >= int64_t(n)) break;
+        for (int i = 0; i < 4; i++) if (at + i >= 0 && at + i < int64_t(n)) dest[at + i] = uint8_t(w->second >> (8 * i));
+    }
+}
 void scene_file_read(const dissidia::Override& o, int64_t off, uint32_t n, uint8_t* dest) {
     const std::string code = scene_code(o.asset);
     const auto rig = g_scene_rigs.find(code);
@@ -1357,7 +1377,10 @@ bool overlay_read(int tag, int host_fd, int64_t off, uint32_t size, uint8_t* des
         if (!hit) { const int64_t got = base(dest, size, off); *nread = (uint32_t)std::max<int64_t>(got, 0); hit = true; }
         apply_asset_patches(off, *nread, dest);
     }
-    if (hit && !g_scene_rigs.empty()) if (const dissidia::Override* o = override_at(off, size)) scene_file_read(*o, off, *nread, dest);
+    if (hit) if (const dissidia::Override* o = override_at(off, size)) {
+        plain_file_read(*o, off, *nread, dest);
+        if (!g_scene_rigs.empty()) scene_file_read(*o, off, *nread, dest);
+    }
     load_trace_note(off, size, hit ? *nread : size, hit);
     if (hit && g_trace_left > 0) {
         g_trace_left--;

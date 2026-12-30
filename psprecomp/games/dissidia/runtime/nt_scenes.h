@@ -17,6 +17,11 @@ namespace dissidia {
 struct SceneSpan { uint64_t at = 0; std::vector<uint8_t> bytes; };
 SceneSpan nt_scene_motions(const std::string& gmo_path);
 
+/// The words to change (place in the file -> value) so that a fighter's model has the disc model's bones and no more: NT's finger joints, tails and hems come
+/// behind them. Their skin goes with the last bone of the disc's above them. Empty: it has no more, or (why) it is built in another way.
+/// Online the bone count is part of the fight: a fighter that not every player has with the joints must have the disc's on all of them.
+std::map<uint32_t, uint32_t> nt_plain_words(const std::vector<uint8_t>& gmo, const std::vector<uint8_t>& disc, std::string* why);
+
 /// Where a moveset file (.objx: 'ARC\x01') holds the camera rig (entry type 2). False: none.
 bool nt_scene_rig_at(const std::vector<uint8_t>& objx, uint32_t* at, uint32_t* size);
 

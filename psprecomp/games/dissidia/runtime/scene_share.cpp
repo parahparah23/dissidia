@@ -57,7 +57,12 @@ void setup() {
     g_net.send = [](const Mac& m, Bytes b) { b.insert(b.begin(), 'N'); g_out.emplace_back(m, std::move(b)); };
     g_net.retail = [](int f, Bytes* model, std::vector<int>*) { const std::string code = dissidia_skin_fighter_code(f); return !code.empty() && disc("obj/p_" + code + "_1p.gmo", model); };
     g_net.sha256 = dissidia_skin_sha256;
-    g_net.check = [](int f, const SkinFiles& got, std::string* why) { SceneFiles s; return scene_share_open(got.model, dissidia_skin_fighter_code(f), disc, &s, why); };
+    g_net.check = [](int f, const SkinFiles& got, std::string* why) {
+        SceneFiles s;
+        const bool ok = scene_share_open(got.model, dissidia_skin_fighter_code(f), disc, &s, why);
+        if (!ok) std::fprintf(stderr, "[NTSCENES] received scenes of fighter %d are refused: %s\n", f, why->c_str());
+        return ok;
+    };
     g_net.own_already = [](int f) { return g_own.count(f) != 0; };
     g_match.load = [](int f, Bytes* share) { const auto o = g_own.find(f); if (o != g_own.end()) *share = read_file(o->second); return !share->empty(); };
 }

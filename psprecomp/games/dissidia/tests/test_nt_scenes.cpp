@@ -1,5 +1,6 @@
 // nt_scenes.cpp on made-up files: the motions change places, damaged files give nothing, the intro's camera is blended but not across cuts.
 #include "../runtime/nt_scenes.h"
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cmath>
@@ -103,6 +104,39 @@ int main() {
         assert(jp.cues.size() == 2 && !jp.clips[1] && jp.clips[2]->size() == 3 && jp.clips[2]->back() == 261);
         for (size_t n = 0; n < b.size(); n++) assert(dissidia::nt_scene_sounds(Bytes(b.begin(), b.begin() + long(n)), 1).cues.empty());
         b[36] = 9; assert(dissidia::nt_scene_sounds(b, 1).cues.empty());                                 // a clip that is not there
+    }
+    {   // the disc's bones only: the new one behind them goes, its skin to the bone above, its lines in the motions to none
+        const auto cmd = [](uint16_t type, std::initializer_list<uint32_t> v) { Bytes b; put32(b, type); put32(b, uint32_t(8 + 4 * v.size())); for (uint32_t x : v) put32(b, x); return b; };
+        const auto f = [](float x) { uint32_t v; std::memcpy(&v, &x, 4); return v; };
+        const uint32_t one = f(1), half = f(std::sqrt(.5f));
+        const auto model = [&](bool nt, const std::string& first = "root", uint32_t scaled = 0) {
+            Bytes list = cmd(0x8044, {2, 4u << 16, 4u << 16 | (nt ? 1u : 0u)}), offs = cmd(0x8045, {2, one, 0, 0, 0, 0, one, 0, 0, 0, 0, one, 0, 0, 0, 0, one, one, 0, 0, 0, 0, one, 0, 0, 0, 0, one, 0, 0, 0, 0, one});
+            add(list, offs);
+            Bytes in = chunk(4, first, list);
+            Bytes joint = cmd(0x8041, {4u << 16}); add(joint, cmd(0x8048, {f(5), 0, 0})); add(joint, cmd(0x804B, {0, 0, half, half}));   // a quarter turn about z
+            if (scaled) add(joint, cmd(0x804D, {one, one, one}));
+            if (nt) add(in, chunk(4, "joint", joint));
+            Bytes lines = cmd(0x80B3, {4u << 16, 0x4B, 0, 12u << 16}); add(lines, cmd(0x80B3, {4u << 16 | 1u, 0x4B, 0, 12u << 16}));
+            add(in, chunk(11, "_000A", lines));
+            Bytes b(16, 0); add(b, chunk(2, "f", chunk(3, "m", in)));
+            return b;
+        };
+        const Bytes nt = model(true), disc = model(false);
+        std::string why = "?";
+        const auto w = dissidia::nt_plain_words(nt, disc, &why);
+        assert(why.empty() && w.size() == 1 + 16 + 2 + 1);
+        Bytes b = nt; for (const auto& [at, v] : w) std::memcpy(&b[at], &v, 4);
+        assert(dissidia::nt_plain_words(b, disc, &why).empty() && why.empty());                          // it has the disc's bones now
+        const auto it = std::find_if(w.begin(), w.end(), [&](auto& x) { return x.second == (4u << 16); });
+        assert(it != w.end());
+        float m[16]; std::memcpy(m, &b[it->first + 4 + 8 + 4 + 64], 64);                                 // (behind the list: the matrices' head and count, then the first matrix)
+        const float want[16] = {0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 5, 0, 0, 1};
+        for (int i = 0; i < 16; i++) assert(std::fabs(m[i] - want[i]) < 1e-6f);
+        assert(std::count_if(w.begin(), w.end(), [](auto& x) { return x.second == (4u << 16 | 0xFFFu); }) == 1);
+        assert(dissidia::nt_plain_words(disc, disc, &why).empty() && why.empty());
+        for (const Bytes& other : {model(true, "other"), model(true, "root", 1)}) assert(dissidia::nt_plain_words(other, disc, &why).empty() && !why.empty());
+        for (size_t n = 0; n < nt.size(); n++) assert(dissidia::nt_plain_words(Bytes(nt.begin(), nt.begin() + long(n)), disc, &why).empty());
+        for (size_t i = 0; i < nt.size(); i++) { Bytes d = nt; d[i] ^= 0xFF; for (const auto& x : dissidia::nt_plain_words(d, disc, &why)) assert(x.first + 4 <= d.size()); }
     }
     std::puts("nt_scenes ok");
 }
