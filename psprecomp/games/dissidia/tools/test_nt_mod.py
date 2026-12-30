@@ -448,6 +448,8 @@ def rec(name, pos, q, lead, bone, at, long):
 got = FX.records(rec(b'a_space', (1, 2, 3), (0, -0.7071, 0, 0.7071), 30, 21, 4, 60) + rec(b'a_end', (0, 0, 0), (0, 0, 0, 0), -1, -1, 0, 0) + rec(b'a_flash', (5, 0, 0), (0, 0, 0, 0), 0, -1, 10, 20))
 assert [(g[0], *g[2:]) for g in got] == [('a_space', 21, 4, 60, 30), ('a_flash', None, 10, 20, 0)]
 assert abs(got[0][1][:3, 2] - (-1, 0, 0)).max() < 1e-3 and (got[0][1][:3, 3] == (1, 2, 3)).all() and (got[1][1][:3, :3] == np.eye(3)).all()
+soft = FX._picture('dot', {2: np.full((8, 8, 4), 255, np.uint8)})[..., 3]
+assert soft.max() < 128 and 1 - (1 - soft.max() / 255) ** FX.LAYERS['dot'] > 0.8       # see-through each, bright together
 fx = types.SimpleNamespace(cards=['rift', 'flash', 'dot', 'dot'])
 out, f, P = np.zeros((4, 60, 4, 4)), np.arange(10, 50), np.tile(got[0][1], (40, 1, 1))
 for kind in ('rift', 'flash', 'dots'):

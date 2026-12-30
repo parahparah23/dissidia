@@ -13,6 +13,7 @@ from .summon import Summon
 
 DOTS = 8
 SIZE = {'rift': (111.0, 150.0), 'flash': (170.0, 170.0), 'dot': (9.0, 9.0), 'puff': (75.0, 75.0)}      # cm, half a card (the rift measured in NT's intro)
+LAYERS = {'flash': 4, 'dot': 3, 'puff': 1}      # the runtime draws alpha of 128 and more as solid, which gave these hard edges: each layer stays below
 GROW = ((0, 3, 7, 13, 19, 25), (0.05, 0.15, 0.36, 0.80, 0.96, 1.0))                                      # the rift opens (frames, size)
 
 
@@ -61,6 +62,7 @@ def _picture(kind, tex):
         else:
             alpha = fit({'flash': 3, 'dot': 2}[kind])[..., 3] / 255 * np.clip((1 - r) / 0.1, 0, 1)
             rgb = np.array([120., 85, 255]) + (np.array([255., 250, 255]) - [120., 85, 255]) * np.clip(alpha * 1.6 - 0.5, 0, 1)[..., None]
+        alpha = np.minimum(1 - (1 - np.minimum(alpha, 0.97)) ** (1 / LAYERS[kind]), 0.49)
     return np.clip(np.dstack([rgb, alpha * 255]), 0, 255).round().astype(np.uint8)
 
 
@@ -84,7 +86,7 @@ class Effects(Summon):
         for i, k in enumerate(self.cards):                    # (both sides: the game leaves out what faces away)
             w, h = SIZE[k]
             P = np.array([[-w, -h, 0], [w, -h, 0], [w, h, 0], [-w, h, 0]])
-            s = SimpleNamespace(positions=np.concatenate([P, P]), triangles=np.array([[0, 1, 2], [0, 2, 3], [4, 6, 5], [4, 7, 6]]), uvs=np.tile([[0., 1], [1, 1], [1, 0], [0, 0]], (2, 1)),
+            s = SimpleNamespace(positions=np.concatenate([P, P]), triangles=np.tile([[0, 1, 2], [0, 2, 3], [4, 6, 5], [4, 7, 6]], (LAYERS.get(k, 1), 1)), uvs=np.tile([[0., 1], [1, 1], [1, 0], [0, 0]], (2, 1)),
                                 joints=np.full((8, 1), i), weights=np.ones((8, 1)))
             self.subs.append(s)
             self.col[id(s)] = look.index(k)
