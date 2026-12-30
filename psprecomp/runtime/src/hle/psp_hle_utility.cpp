@@ -178,15 +178,18 @@ static void hle_sceRtcGetCurrentClockLocalTime(
 // epoch per PPSSPP: 62135596800 s.
 static constexpr uint64_t k_rtc_unix_offset_us = 62135596800ULL * 1000000ULL;
 
-static uint64_t rtc_now_ticks() {
-    using namespace std::chrono;
-    auto us = duration_cast<microseconds>(system_clock::now().time_since_epoch()).count();
-    return static_cast<uint64_t>(us) + k_rtc_unix_offset_us;
-}
-
+// sceRtcGetTick(const ScePspDateTime* dt, u64* tick): date fields -> tick (the reverse of sceRtcSetTick)
 static void hle_sceRtcGetTick(uint8_t* rdram, recomp_context* ctx) {
-    uint32_t tick_ptr = static_cast<uint32_t>(ctx->r[4]);
-    if (tick_ptr) psp_mem_write<uint64_t>(rdram, tick_ptr, rtc_now_ticks());
+    const uint32_t dt = static_cast<uint32_t>(ctx->r[4]), tick_ptr = static_cast<uint32_t>(ctx->r[5]);
+    if (dt && tick_ptr) {
+        int64_t y = psp_mem_read<uint16_t>(rdram, dt);
+        const int64_t m = psp_mem_read<uint16_t>(rdram, dt + 2), d = psp_mem_read<uint16_t>(rdram, dt + 4);
+        y -= m <= 2;   // days since 1970-01-01 of a Gregorian date, years counted from March
+        const int64_t era = (y >= 0 ? y : y - 399) / 400, yoe = y - era * 400, doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+        const int64_t days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+        const int64_t sec = days * 86400 + psp_mem_read<uint16_t>(rdram, dt + 6) * 3600LL + psp_mem_read<uint16_t>(rdram, dt + 8) * 60LL + psp_mem_read<uint16_t>(rdram, dt + 10);
+        psp_mem_write<uint64_t>(rdram, tick_ptr, k_rtc_unix_offset_us + static_cast<uint64_t>(sec * 1000000LL) + psp_mem_read<uint32_t>(rdram, dt + 12));
+    }
     ctx->r[2] = SCE_OK;
 }
 static void hle_sceRtcGetTickResolution(uint8_t*, recomp_context* ctx) {
@@ -212,7 +215,7 @@ static void hle_sceRtcSetTick(uint8_t* rdram, recomp_context* ctx) {
     }
     ctx->r[2] = SCE_OK;
 }
-// sceRtcTickAddSeconds / AddDays (u64* dst, const u64* src, s64 n)
+// sceRtcTickAddSeconds (u64* dst, const u64* src, s64 n) / AddDays (..., int n)
 static void rtc_tick_add(uint8_t* rdram, recomp_context* ctx, uint64_t unit_us) {
     uint32_t dst = static_cast<uint32_t>(ctx->r[4]);
     uint32_t src = static_cast<uint32_t>(ctx->r[5]);
@@ -224,7 +227,13 @@ static void rtc_tick_add(uint8_t* rdram, recomp_context* ctx, uint64_t unit_us) 
     ctx->r[2] = SCE_OK;
 }
 static void hle_sceRtcTickAddSeconds(uint8_t* rdram, recomp_context* ctx) { rtc_tick_add(rdram, ctx, 1000000ULL); }
-static void hle_sceRtcTickAddDays(uint8_t* rdram, recomp_context* ctx) { rtc_tick_add(rdram, ctx, 86400ULL * 1000000ULL); }
+// AddDays takes a 32-bit count (AddSeconds a 64-bit one): r7 is not an argument and holds anything.
+static void hle_sceRtcTickAddDays(uint8_t* rdram, recomp_context* ctx) {
+    const auto r7 = ctx->r[7];
+    ctx->r[7] = static_cast<int32_t>(ctx->r[6]) < 0 ? -1 : 0;
+    rtc_tick_add(rdram, ctx, 86400ULL * 1000000ULL);
+    ctx->r[7] = r7;
+}
 // sceRtcGetDayOfWeek(year, month, day) -> 0=Sunday
 static void hle_sceRtcGetDayOfWeek(uint8_t*, recomp_context* ctx) {
     int y = ctx->r[4], m = ctx->r[5], d = ctx->r[6];

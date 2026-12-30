@@ -1053,6 +1053,10 @@ bool chain_window(uint32_t table, uint32_t cur, int* lo, int* hi) {
     return true;
 }
 void chain_check_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (const uint32_t id = overlay_id(); id == 2 || id == 3) {   // the menu / extra overlay's own code at this address
+        if (const FuncPtr f = id == 2 ? dissidia_ovl_menu_lookup(CHAIN_CHECK) : dissidia_ovl_extra_lookup(CHAIN_CHECK)) f(rdram, ctx);
+        return;
+    }
     const uint32_t table = static_cast<uint32_t>(ctx->r[4]), actor = static_cast<uint32_t>(ctx->r[5]);
     {
         static const bool dump = ENV_HOT("PSPRECOMP_PRESS_LOG") != nullptr;

@@ -915,6 +915,13 @@ void fx_jump_log(float age, const uint32_t* men, int n) {
 }
 
 FuncPtr fn(uint32_t addr) { return addr >= 0x089DD4C0u ? ovl_battle_lookup(addr) : psp_dispatch_probe_lookup(addr); }
+// A hook on a battle-overlay function whose address is a function of the menu / extra overlay too: with another overlay loaded, that
+// overlay's own code runs. Without it the calendar never closed: its input step is at 0x08AC997C, the battle's EX Revenge start.
+template <uint32_t ADDR, FuncPtr H> void battle_hook(uint8_t* rdram, recomp_context* ctx) {
+    uint32_t ovl; std::memcpy(&ovl, rdram + psp_off(0x089DD4C0u), 4);
+    if (ovl != 2u && ovl != 3u) { H(rdram, ctx); return; }
+    if (const FuncPtr f = ovl == 2u ? dissidia_ovl_menu_lookup(ADDR) : dissidia_ovl_extra_lookup(ADDR)) f(rdram, ctx);
+}
 // Debug (PSPRECOMP_TAGTEAM_SUMGATE=1): log the return values of the summon manager's gates (FUN_08A235C0 / 08A23454 / 08A07504 / 08889B10 / 08ADFE20 / 088912D0 / 08A23DA8) whenever one changes.
 namespace sumgate {
 struct G { uint32_t addr; FuncPtr orig; uint32_t last_a0 = 0xFFFFFFFFu, last_a1 = 0xFFFFFFFFu, last_v = 0xFFFFFFFFu; uint32_t n = 0, nv1 = 0; };
@@ -2466,7 +2473,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
         g_orig_ctor = fn(FIGHTER_CTOR);
         const uint32_t vfn0 = rd(FIGHTER_VT + 256u + 4u);
         g_orig_init = fn(vfn0);
-        if (g_orig_ctor && g_orig_init) { psp_dispatch_register(FIGHTER_CTOR, ctor_hook); psp_dispatch_register(vfn0, init_hook); if (g_log) std::fprintf(stderr, "[TAGTEAM] ownership hooks: ctor %08X init %08X\n", FIGHTER_CTOR, vfn0); }
+        if (g_orig_ctor && g_orig_init) { psp_dispatch_register(FIGHTER_CTOR, battle_hook<FIGHTER_CTOR, ctor_hook>); psp_dispatch_register(vfn0, init_hook); if (g_log) std::fprintf(stderr, "[TAGTEAM] ownership hooks: ctor %08X init %08X\n", FIGHTER_CTOR, vfn0); }
         else std::fprintf(stderr, "[TAGTEAM] ownership hooks NOT installed\n");
         sndbanks_install();
     }
@@ -2581,7 +2588,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!g_orig_lock_other) {
         g_orig_lock_other = fn(LOCK_OTHER); g_orig_refresh = fn(TARGET_REFRESH); g_orig_lock_mode = fn(LOCK_MODE);
         if (!camfoe_sim_old() && !g_orig_control) { g_orig_control = fn(0x08B3526Cu); if (g_orig_control) psp_dispatch_register(0x08B3526Cu, control_foe_hook); }
-        if (g_orig_lock_other && g_orig_refresh && g_orig_lock_mode) { psp_dispatch_register(LOCK_OTHER, lock_other_hook); psp_dispatch_register(TARGET_REFRESH, refresh_hook); psp_dispatch_register(LOCK_MODE, lock_mode_hook); }
+        if (g_orig_lock_other && g_orig_refresh && g_orig_lock_mode) { psp_dispatch_register(LOCK_OTHER, lock_other_hook); psp_dispatch_register(TARGET_REFRESH, battle_hook<TARGET_REFRESH, refresh_hook>); psp_dispatch_register(LOCK_MODE, battle_hook<LOCK_MODE, lock_mode_hook>); }
         if (ENV_HOT("PSPRECOMP_TAGTEAM_LOCKTRACE")) { g_orig_lt_h = fn(0x08B3AFD4u); g_orig_lt_own = fn(0x088378D8u); g_orig_lt_btn = fn(0x08B40168u); if (g_orig_lt_h && g_orig_lt_own && g_orig_lt_btn) { psp_dispatch_register(0x08B3AFD4u, lt_hook); psp_dispatch_register(0x088378D8u, lt_own_hook); psp_dispatch_register(0x08B40168u, lt_btn_hook); } }
         if (ENV_HOT("PSPRECOMP_TAGTEAM_CLIPDBG")) { g_orig_clip_len = fn(0x0886B344u); if (g_orig_clip_len) psp_dispatch_register(0x0886B344u, clip_len_hook); }
         if (!ENV_HOT("PSPRECOMP_TAGTEAM_NOOTHERCAM")) { g_orig_lock_other_pos = fn(LOCK_OTHER_POS); if (g_orig_lock_other_pos) psp_dispatch_register(LOCK_OTHER_POS, lock_other_pos_hook); }
@@ -2606,7 +2613,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!g_orig_dtor && !ENV_HOT("PSPRECOMP_TAGTEAM_NOTEARDOWN")) { g_orig_dtor = fn(FIGHTER_DTOR); if (g_orig_dtor) psp_dispatch_register(FIGHTER_DTOR, dtor_hook); }
     if (!g_orig_dmg && ENV_HOT("PSPRECOMP_TAGTEAM_LETHALCLAMP")) { g_orig_dmg = fn(0x08AE6D2Cu); if (g_orig_dmg) psp_dispatch_register(0x08AE6D2Cu, dmg_hook); }   // opt-in experiment: HP attacks do not go through FUN_08AE6D2C (never fired)
     kogate_install();
-    if (!g_orig_rules && !ENV_HOT("PSPRECOMP_TAGTEAM_NOROUNDGUARD")) { g_orig_rules = fn(0x08A23DA8u); g_orig_slotactor = fn(0x08A22C78u); if (g_orig_rules && g_orig_slotactor) { psp_dispatch_register(0x08A23DA8u, rules_hook); psp_dispatch_register(0x08A22C78u, slotactor_hook); } }
+    if (!g_orig_rules && !ENV_HOT("PSPRECOMP_TAGTEAM_NOROUNDGUARD")) { g_orig_rules = fn(0x08A23DA8u); g_orig_slotactor = fn(0x08A22C78u); if (g_orig_rules && g_orig_slotactor) { psp_dispatch_register(0x08A23DA8u, rules_hook); psp_dispatch_register(0x08A22C78u, battle_hook<0x08A22C78u, slotactor_hook>); } }
     if (!g_orig_sumflag && !ENV_HOT("PSPRECOMP_TAGTEAM_XSUMFLAG_OLD") && (g_orig_sumflag = fn(0x08A233ACu))) psp_dispatch_register(0x08A233ACu, sumflag_hook);
     if (!g_orig_gfxclaim && !ENV_HOT("PSPRECOMP_TAGTEAM_GFXCLAIM_OLD")) { g_orig_gfxclaim = fn(0x0886D0D8u); if (g_orig_gfxclaim) psp_dispatch_register(0x0886D0D8u, gfxclaim_hook); }
     if (!g_orig_gfxalloc2 && !ENV_HOT("PSPRECOMP_TAGTEAM_GFXCLAIM_OLD")) { g_orig_gfxalloc2 = fn(0x0886D2C4u); if (g_orig_gfxalloc2) psp_dispatch_register(0x0886D2C4u, gfxalloc2_hook); }
@@ -2614,7 +2621,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     agw_install();
     sumgate::install();
     if (!g_orig_bctl) { g_orig_bctl = fn(0x08886C88u); if (g_orig_bctl) psp_dispatch_register(0x08886C88u, bctl_hook); }
-    if (!g_orig_extick && ENV_HOT("PSPRECOMP_TAGTEAM_EXTICKLOG")) { g_orig_extick = fn(0x08AEBF10u); if (g_orig_extick) psp_dispatch_register(0x08AEBF10u, extick_log_hook); }
+    if (!g_orig_extick && ENV_HOT("PSPRECOMP_TAGTEAM_EXTICKLOG")) { g_orig_extick = fn(0x08AEBF10u); if (g_orig_extick) psp_dispatch_register(0x08AEBF10u, battle_hook<0x08AEBF10u, extick_log_hook>); }
     if (!g_orig_corepick && !ENV_HOT("PSPRECOMP_TAGTEAM_NOEXTRACORE")) { g_orig_corepick = fn(0x08AC27DCu); if (g_orig_corepick) psp_dispatch_register(0x08AC27DCu, corepick_hook); }
     if (!g_orig_drawable && !ENV_HOT("PSPRECOMP_TAGTEAM_PARKDRAW_OLD")) { g_orig_drawable = fn(0x08837F6Cu); if (g_orig_drawable) psp_dispatch_register(0x08837F6Cu, drawable_hook); }
     if (!g_orig_orblist_init && !ENV_HOT("PSPRECOMP_TAGTEAM_ORBLIST_OLD")) {
@@ -12883,7 +12890,7 @@ void finish_hooks_install() {
     if (!g_orig_grpbook) { g_orig_grpbook = fn(0x0891C7E8u); if (g_orig_grpbook) psp_dispatch_register(0x0891C7E8u, grpbook_hook); }
     if (!g_orig_resbook) { g_orig_resbook = fn(0x08B0AD88u); if (g_orig_resbook) psp_dispatch_register(0x08B0AD88u, resbook_hook); }
     if (!g_orig_savebook) { g_orig_savebook = fn(0x08B08C14u); if (g_orig_savebook) psp_dispatch_register(0x08B08C14u, savebook_hook); }
-    if (!g_orig_ownerpop && !ENV_HOT("PSPRECOMP_LINKQUEUE_OLD")) { g_orig_ownerpop = fn(0x08B13314u); if (g_orig_ownerpop) psp_dispatch_register(0x08B13314u, ownerpop_hook); }
+    if (!g_orig_ownerpop && !ENV_HOT("PSPRECOMP_LINKQUEUE_OLD")) { g_orig_ownerpop = fn(0x08B13314u); if (g_orig_ownerpop) psp_dispatch_register(0x08B13314u, battle_hook<0x08B13314u, ownerpop_hook>); }
     if (!g_orig_bgmrel) { g_orig_bgmrel = fn(0x089922FCu); if (g_orig_bgmrel) psp_dispatch_register(0x089922FCu, bgmrel_hook); }
     if (!g_orig_finbgm) { g_orig_finbgm = fn(0x08B0998Cu); if (g_orig_finbgm) psp_dispatch_register(0x08B0998Cu, finbgm_hook); }
     if (!g_orig_fadekey) { g_orig_fadekey = fn(0x08873C20u); if (g_orig_fadekey) psp_dispatch_register(0x08873C20u, fadekey_hook); }
@@ -12891,7 +12898,7 @@ void finish_hooks_install() {
     if (!g_orig_phasenotify) { g_orig_phasenotify = fn(0x088C9938u); if (g_orig_phasenotify) psp_dispatch_register(0x088C9938u, phasenotify_hook); }
     if (!g_orig_overchk) { g_orig_overchk = fn(0x0888696Cu); if (g_orig_overchk) psp_dispatch_register(0x0888696Cu, overchk_hook); }
     if (!g_orig_phasechg) { g_orig_phasechg = fn(0x0888B21Cu); if (g_orig_phasechg) psp_dispatch_register(0x0888B21Cu, phasechg_hook); }
-    if (!g_orig_finstart) { g_orig_finstart = fn(0x08B09D88u); if (g_orig_finstart) psp_dispatch_register(0x08B09D88u, finstart_hook); }
+    if (!g_orig_finstart) { g_orig_finstart = fn(0x08B09D88u); if (g_orig_finstart) psp_dispatch_register(0x08B09D88u, battle_hook<0x08B09D88u, finstart_hook>); }
     if (!g_orig_finpose) { g_orig_finpose = fn(0x08B0A090u); if (g_orig_finpose) psp_dispatch_register(0x08B0A090u, finpose_hook); }
     if (!g_orig_td1) { g_orig_td1 = fn(0x08ACBEC4u); g_orig_td2 = fn(0x08ACF964u); g_orig_td3 = fn(0x08AC4934u); if (g_orig_td1 && g_orig_td2 && g_orig_td3) { psp_dispatch_register(0x08ACBEC4u, td1_hook); psp_dispatch_register(0x08ACF964u, td2_hook); psp_dispatch_register(0x08AC4934u, td3_hook); } else g_orig_td1 = nullptr; }
     if (!g_orig_sndlist) { g_orig_sndlist = fn(0x08895FE4u); if (g_orig_sndlist) psp_dispatch_register(0x08895FE4u, sndlist_hook); }
@@ -12899,7 +12906,7 @@ void finish_hooks_install() {
     if (!g_orig_sndstop) { g_orig_sndstop = fn(0x088A1E44u); if (g_orig_sndstop) psp_dispatch_register(0x088A1E44u, sndstop_hook); }
     if (!g_orig_sting) { g_orig_sting = fn(0x08896558u); if (g_orig_sting) psp_dispatch_register(0x08896558u, sting_hook); }
     if (!g_orig_banner) { g_orig_banner = fn(0x08B17014u); if (g_orig_banner) psp_dispatch_register(0x08B17014u, banner_hook); }
-    if (!g_orig_finvoice) { g_orig_finvoice = fn(0x08B33F8Cu); if (g_orig_finvoice) psp_dispatch_register(0x08B33F8Cu, finvoice_hook); }
+    if (!g_orig_finvoice) { g_orig_finvoice = fn(0x08B33F8Cu); if (g_orig_finvoice) psp_dispatch_register(0x08B33F8Cu, battle_hook<0x08B33F8Cu, finvoice_hook>); }
 }
 void fnlog_install() {
     std::vector<uint32_t> a; std::vector<bool> sk;
@@ -22035,9 +22042,9 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     if (!g_orig_flow) { std::fprintf(stderr, "[TAGTEAM] flow step not found\n"); return; }
     psp_dispatch_register(BATTLE_SETUP, setup_hook);
     psp_dispatch_register(FLOW_STEP, flow_hook);
-    if (g_log && !ENV_HOT("PSPRECOMP_TAGTEAM_HITLOG")) { g_orig_hit = fn(0x08AEF284u); if (g_orig_hit) psp_dispatch_register(0x08AEF284u, hit_hook); }
+    if (g_log && !ENV_HOT("PSPRECOMP_TAGTEAM_HITLOG")) { g_orig_hit = fn(0x08AEF284u); if (g_orig_hit) psp_dispatch_register(0x08AEF284u, battle_hook<0x08AEF284u, hit_hook>); }
     if (ENV_HOT("PSPRECOMP_TAGTEAM_AICOMPLOG") && !g_orig_aicomp) { g_orig_aicomp = fn(0x08ACC874u); if (g_orig_aicomp) { psp_dispatch_register(0x08ACC874u, aicomp_hook); aicomp_sub_install(std::make_integer_sequence<int, static_cast<int>(std::size(kAicompSub))>{}); } }
-    if (ENV_HOT("PSPRECOMP_TAGTEAM_HITLOG")) { g_orig_hit = fn(0x08AEF284u); if (g_orig_hit) psp_dispatch_register(0x08AEF284u, hit_hook); g_orig_world = fn(0x089DEDB0u); if (g_orig_world) psp_dispatch_register(0x089DEDB0u, world_hook); }
+    if (ENV_HOT("PSPRECOMP_TAGTEAM_HITLOG")) { g_orig_hit = fn(0x08AEF284u); if (g_orig_hit) psp_dispatch_register(0x08AEF284u, battle_hook<0x08AEF284u, hit_hook>); g_orig_world = fn(0x089DEDB0u); if (g_orig_world) psp_dispatch_register(0x089DEDB0u, world_hook); }
     if (ENV_HOT("PSPRECOMP_TAGTEAM_HITGATE") && ENV_HOT("PSPRECOMP_TAGTEAM_HITGATE")[0] == '3') install_probes(std::make_integer_sequence<int, 3>());
     if (ENV_HOT("PSPRECOMP_TAGTEAM_HITGATE")) { g_orig_hg = fn(0x08808EE4u); if (g_orig_hg) psp_dispatch_register(0x08808EE4u, hg_hook); }
     else if (!ENV_HOT("PSPRECOMP_TTCAM_NOAPPEARGUARD")) { g_orig_hg = fn(0x08808EE4u); if (g_orig_hg) psp_dispatch_register(0x08808EE4u, hitguard_hook); }
@@ -22046,10 +22053,10 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     if (!ENV_HOT("PSPRECOMP_TAGTEAM_NOAFD")) { g_orig_afd424 = fn(0x08AFD424u); if (g_orig_afd424) psp_dispatch_register(0x08AFD424u, afd424_hook); }
     calllog_install(); sweeplog_install();
     if (!g_orig_campull && !ENV_HOT("PSPRECOMP_TAGTEAM_CAMJUMP_OLD")) { g_orig_campull = fn(0x08B3D8C0u); if (g_orig_campull) psp_dispatch_register(0x08B3D8C0u, campull_hook); }
-    if (!g_orig_exrev_start) { g_orig_exrev_start = fn(0x08AC997Cu); if (g_orig_exrev_start) psp_dispatch_register(0x08AC997Cu, exrev_start_hook); }
+    if (!g_orig_exrev_start) { g_orig_exrev_start = fn(0x08AC997Cu); if (g_orig_exrev_start) psp_dispatch_register(0x08AC997Cu, battle_hook<0x08AC997Cu, exrev_start_hook>); }
     if (!g_orig_sndreq && ENV_HOT("PSPRECOMP_TAGTEAM_SNDLOG")) { g_orig_sndreq = fn(0x088A24D4u); if (g_orig_sndreq) psp_dispatch_register(0x088A24D4u, sndreq_hook); }
-    if (!g_orig_slowset) { g_orig_slowset = fn(0x08A62020u); if (g_orig_slowset) psp_dispatch_register(0x08A62020u, slowset_hook); }
-    if (!g_orig_chclr) { g_orig_chclr = fn(0x08AE398Cu); if (g_orig_chclr) psp_dispatch_register(0x08AE398Cu, chclear_hook); }
+    if (!g_orig_slowset) { g_orig_slowset = fn(0x08A62020u); if (g_orig_slowset) psp_dispatch_register(0x08A62020u, battle_hook<0x08A62020u, slowset_hook>); }
+    if (!g_orig_chclr) { g_orig_chclr = fn(0x08AE398Cu); if (g_orig_chclr) psp_dispatch_register(0x08AE398Cu, battle_hook<0x08AE398Cu, chclear_hook>); }
     if (ENV_HOT("PSPRECOMP_TTCAM_EXTESTLOG") && !g_orig_ext[0]) { if ((g_orig_ext[0] = fn(0x08B320A4u))) psp_dispatch_register(0x08B320A4u, extest_hook<0>); if ((g_orig_ext[1] = fn(0x08B3214Cu))) psp_dispatch_register(0x08B3214Cu, extest_hook<1>); if ((g_orig_ext[2] = fn(0x08B321F4u))) psp_dispatch_register(0x08B321F4u, extest_hook<2>); }
     if (ENV_HOT("PSPRECOMP_TTCAM_EXSMLOG") && !g_orig_exmgr) { if ((g_orig_exmgr = fn(0x08ACB208u))) psp_dispatch_register(0x08ACB208u, exmgr_log_hook); }
     if (ENV_HOT("PSPRECOMP_TTCAM_DHLOG")) { if ((g_orig_dhset = fn(0x08AE1270u))) psp_dispatch_register(0x08AE1270u, dhset_hook); if ((g_orig_dhtick = fn(0x08AE0D70u))) psp_dispatch_register(0x08AE0D70u, dhtick_hook); }
@@ -22064,7 +22071,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
         if (!ENV_HOT("PSPRECOMP_TAGTEAM_HITLOG")) { g_orig_hudref = fn(0x089DEDB0u); if (g_orig_hudref) psp_dispatch_register(0x089DEDB0u, hudref_hook); } }
     if (!g_orig_parapanel && !ENV_HOT("PSPRECOMP_TAGTEAM_PARADIGM_OLD")) { g_orig_parapanel = fn(0x089E4EE0u); if (g_orig_parapanel) psp_dispatch_register(0x089E4EE0u, parapanel_hook); }
     if (!g_orig_accui && !ENV_HOT("PSPRECOMP_TAGTEAM_NOACCUI")) { g_orig_accui = fn(0x089E1FD0u); if (g_orig_accui) psp_dispatch_register(0x089E1FD0u, accui_hook); }
-    if (!g_orig_chase) { g_orig_chase = fn(0x08AB6348u); if (g_orig_chase) psp_dispatch_register(0x08AB6348u, chase_hook); }
+    if (!g_orig_chase) { g_orig_chase = fn(0x08AB6348u); if (g_orig_chase) psp_dispatch_register(0x08AB6348u, battle_hook<0x08AB6348u, chase_hook>); }
     chase2_install();
     if (tt_getenv_("PSPRECOMP_FORCECHASE_1V1") && !g_next_chtask) { g_next_chtask = g_orig_chtask ? chase_task_hook : fn(0x08AB5534u); if (g_next_chtask) psp_dispatch_register(0x08AB5534u, force_1v1_hook); }
     if (!ENV_HOT("PSPRECOMP_TAGTEAM_CLKWATCH_OFF") && !g_orig_clkw[0]) { const FuncPtr h[4] = {clkw_hook<0>, clkw_hook<1>, clkw_hook<2>, clkw_hook<3>};

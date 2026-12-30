@@ -408,6 +408,8 @@ void dissidia_input_turn_stick(uint8_t* lx, uint8_t* ly) {
 }
 
 extern FuncPtr ovl_battle_lookup(uint32_t vaddr);
+extern FuncPtr dissidia_ovl_menu_lookup(uint32_t vaddr);
+extern FuncPtr dissidia_ovl_extra_lookup(uint32_t vaddr);
 
 uint32_t dissidia_player_actor();   // framerate.cpp
 constexpr uint32_t PICK_ATTACK = 0x08849B50u, START_DODGE = 0x08B2D84Cu, CHASE_ATTACK = 0x08AB42C4u, PAD_UP = 0x08B32AC4u, PAD_DOWN = 0x08B32B6Cu, ACT_AT = 0x80u, ACT_STICK = 0x550u;
@@ -458,8 +460,14 @@ static void held(uint8_t* rdram, recomp_context* ctx, FuncPtr orig, float sign) 
     const float rx = float(analog & 255u) - 127.5f, ry = float(analog >> 8 & 255u) - 127.5f, len = std::hypot(rx, ry);
     if (len >= g_dz * 127.5f) ctx->r[2] = ry * sign > 0.383f * len;
 }
-void pad_up_hook(uint8_t* rdram, recomp_context* ctx) { held(rdram, ctx, g_orig_up, -1.f); }
-void pad_down_hook(uint8_t* rdram, recomp_context* ctx) { held(rdram, ctx, g_orig_down, 1.f); }
+bool other_overlay(uint32_t addr, uint8_t* rdram, recomp_context* ctx) {   // the menu / extra overlay is loaded: its own code at this address runs
+    uint32_t ovl; std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
+    if (ovl != 2u && ovl != 3u) return false;
+    if (const FuncPtr f = ovl == 2u ? dissidia_ovl_menu_lookup(addr) : dissidia_ovl_extra_lookup(addr)) f(rdram, ctx);
+    return true;
+}
+void pad_up_hook(uint8_t* rdram, recomp_context* ctx) { if (!other_overlay(PAD_UP, rdram, ctx)) held(rdram, ctx, g_orig_up, -1.f); }
+void pad_down_hook(uint8_t* rdram, recomp_context* ctx) { if (!other_overlay(PAD_DOWN, rdram, ctx)) held(rdram, ctx, g_orig_down, 1.f); }
 void start_dodge_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t a = static_cast<uint32_t>(ctx->r[4]), foe = rdw(a + 0x2FCu);
     own_direction(a, foe ? foe : rdw(a + 0x300u), true);
